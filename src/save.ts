@@ -1,16 +1,10 @@
-import {
-  clampForest,
-  clampValley,
-  freshForest,
-  freshValley,
-  type ForestPuzzle,
-  type ValleyPuzzle,
-} from './puzzles';
+import { clampForest, clampValley, freshForest, freshValley, type ForestPuzzle, type ValleyPuzzle } from './puzzles';
 
 export type Host = 'child' | 'parent';
 export type Scaffold = 'low' | 'mid' | 'high';
 export type SceneId = 'title' | 'camp' | 'valley' | 'forest';
-export type ChapterStatus = 'available' | 'active' | 'complete';
+export type ChapterStatus = 'locked' | 'available' | 'active' | 'complete';
+export type Backpack = 'leaf' | 'dot' | 'stripe';
 
 export interface Settings {
   music: number;
@@ -19,18 +13,34 @@ export interface Settings {
   restMin: 0 | 15 | 30;
   reduceMotion: boolean;
   muted: boolean;
+  backpack: Backpack;
+  weiQuiet: boolean;
+  /** 家长授权后才允许在线理解。默认关闭。 */
+  onlineCompanion: boolean;
+  /** 研究用：两章同时开放，方便调换样片顺序。 */
+  sampleBoth: boolean;
+  introSeen: boolean;
+}
+
+export interface SecretSetup {
+  active: boolean;
+  chapter: 'valley' | 'forest';
+  setter: Host;
+  capacity: 1 | 2 | 3;
+  ferryOpen: boolean;
+  wind: 'breeze' | 'still';
+  note: string;
 }
 
 export interface Chapter {
   status: ChapterStatus;
-  clues: string[];
   trials: string[];
   tries: number;
   lastKind: string | null;
 }
 
 export interface SaveData {
-  v: 1;
+  v: 2;
   scene: SceneId;
   host: Host;
   metParent: boolean;
@@ -42,53 +52,76 @@ export interface SaveData {
   sawValleyCoach: boolean;
   sawForestCoach: boolean;
   sawPanHint: boolean;
+  secret: SecretSetup | null;
+  lastDiscovery: string | null;
+  sharedWithParent: boolean;
 }
 
-const KEY = 'xiaogui.save.v1';
-const BAK = 'xiaogui.save.v1.bak';
+const KEY = 'xiaogui.save.v2';
+const BAK = 'xiaogui.save.v2.bak';
+const LOCK = 'xiaogui.lock';
 
 export function defaultSettings(): Settings {
-  return { music: 0.72, sfx: 0.85, scaffold: 'mid', restMin: 0, reduceMotion: false, muted: false };
+  return {
+    music: 0.72,
+    sfx: 0.85,
+    scaffold: 'mid',
+    restMin: 0,
+    reduceMotion: false,
+    muted: false,
+    backpack: 'leaf',
+    weiQuiet: false,
+    onlineCompanion: false,
+    sampleBoth: false,
+    introSeen: false,
+  };
 }
 
-function chapter(): Chapter {
-  return { status: 'available', clues: [], trials: [], tries: 0, lastKind: null };
+function chapter(status: ChapterStatus): Chapter {
+  return { status, trials: [], tries: 0, lastKind: null };
+}
+
+export function freshSecret(): SecretSetup {
+  return { active: false, chapter: 'valley', setter: 'child', capacity: 2, ferryOpen: true, wind: 'breeze', note: '' };
 }
 
 export function freshSave(settings: Settings = defaultSettings()): SaveData {
   return {
-    v: 1,
+    v: 2,
     scene: 'title',
     host: 'child',
     metParent: false,
     hasPlayed: false,
     settings: { ...settings },
-    valley: { ...chapter(), puzzle: freshValley() },
-    forest: { ...chapter(), puzzle: freshForest() },
+    valley: { ...chapter('available'), puzzle: freshValley() },
+    forest: { ...chapter(settings.sampleBoth ? 'available' : 'locked'), puzzle: freshForest('breeze') },
     said: [],
     sawValleyCoach: false,
     sawForestCoach: false,
     sawPanHint: false,
+    secret: null,
+    lastDiscovery: null,
+    sharedWithParent: false,
   };
 }
 
 export function resumeLabel(s: SaveData): string {
   if (s.scene === 'valley') return '河谷 · 果车过桥';
-  if (s.scene === 'forest') return '森林 · 萤火引路';
+  if (s.scene === 'forest') return '森林 · 夜里的敲窗声';
   if (s.valley.status === 'complete' && s.forest.status === 'complete') return '营地 · 两处都走完了';
   if (s.valley.status === 'active') return '营地 · 果车过桥还没送完';
-  if (s.forest.status === 'active') return '营地 · 萤火引路还没走完';
+  if (s.forest.status === 'active') return '营地 · 敲窗声还没查完';
   return '营地';
 }
 
-function hash(s: string): string {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h) ^ s.charCodeAt(i);
-  return (h >>> 0).toString(16);
+export function forestUnlocked(s: SaveData): boolean {
+  return s.settings.sampleBoth || s.valley.status === 'complete' || s.forest.status === 'active' || s.forest.status === 'complete';
 }
 
-function isScene(v: unknown): v is SceneId {
-  return v === 'title' || v === 'camp' || v === 'valley' || v === 'forest';
+function hash(str: string): string {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h) ^ str.charCodeAt(i);
+  return (h >>> 0).toString(16);
 }
 
 export interface LoadResult {
@@ -100,97 +133,132 @@ export interface LoadResult {
 export function loadSave(): LoadResult {
   try {
     const parsed = readKey(KEY);
-    if (!parsed) return { save: freshSave(), note: null, memoryOnly: false };
-    return { save: parsed.save, note: parsed.repaired ? '有一份进度不太完整，已经帮你补好了。' : null, memoryOnly: false };
+    if (parsed) return { save: parsed.save, note: parsed.note, memoryOnly: false };
   } catch {
     try {
       const bak = readKey(BAK);
-      if (bak) {
-        return { save: bak.save, note: '刚才的存档读乱了，已回到上一份「上次在这里」。', memoryOnly: false };
-      }
+      if (bak) return { save: bak.save, note: '刚才的存档读乱了，已回到上一份「上次在这里」。', memoryOnly: false };
     } catch {
       /* fall through */
     }
-    return { save: freshSave(), note: '存档读不出来，从营地重新开始。这台设备上的新进度仍会试着记住。', memoryOnly: false };
   }
+  const migrated = migrateOld();
+  if (migrated) return migrated;
+  return { save: freshSave(), note: null, memoryOnly: false };
 }
 
-function readKey(key: string): { save: SaveData; repaired: boolean } | null {
+function readKey(key: string): { save: SaveData; note: string | null } | null {
   const raw = localStorage.getItem(key);
   if (!raw) return null;
   const wrapped = JSON.parse(raw) as { sum?: string; raw?: string };
-  if (!wrapped || typeof wrapped.raw !== 'string' || wrapped.sum !== hash(wrapped.raw)) {
-    throw new Error('checksum');
-  }
+  if (!wrapped || typeof wrapped.raw !== 'string' || wrapped.sum !== hash(wrapped.raw)) throw new Error('checksum');
   const data = JSON.parse(wrapped.raw) as Partial<SaveData>;
-  return normalize(data);
+  if (data.v !== 2) throw new Error('version');
+  return { save: normalize(data), note: null };
 }
 
-function normalize(data: Partial<SaveData>): { save: SaveData; repaired: boolean } {
-  if (data.v !== 1) throw new Error('version');
-  const base = freshSave();
-  let repaired = false;
-  const settings = normalizeSettings(data.settings, base.settings);
+function migrateOld(): LoadResult | null {
+  try {
+    const old = localStorage.getItem('xiaogui.save.v1');
+    if (!old) return null;
+    const settings = defaultSettings();
+    return {
+      save: freshSave(settings),
+      note: '样片规则更新了，旧进度已收起，从营地重新开始。家长设置恢复为默认。',
+      memoryOnly: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function normalize(data: Partial<SaveData>): SaveData {
+  const settings = normalizeSettings(data.settings);
+  const base = freshSave(settings);
   const valleyPuzzle = safeValley(data.valley?.puzzle);
   const forestPuzzle = safeForest(data.forest?.puzzle);
-  if (!data.valley?.puzzle || valleyPuzzle !== data.valley.puzzle) {
-    /* repaired flag if puzzle was replaced */
-  }
-  const valley = normalizeChapter(data.valley, valleyPuzzle);
-  const forest = normalizeChapter(data.forest, forestPuzzle);
-  if (!samePuzzle(valley.puzzle, data.valley?.puzzle)) repaired = true;
-  if (!sameForest(forest.puzzle, data.forest?.puzzle)) repaired = true;
-  const scene = isScene(data.scene) ? data.scene : 'camp';
-  if (!isScene(data.scene)) repaired = true;
-  const save: SaveData = {
-    v: 1,
-    scene,
+  const valleyStatus = statusOf(data.valley?.status, 'available');
+  const forestStatus = statusOf(data.forest?.status, 'locked');
+  const forestOpen =
+    settings.sampleBoth || valleyStatus === 'complete' || forestStatus === 'active' || forestStatus === 'complete';
+  return {
+    ...base,
+    scene: data.scene === 'valley' || data.scene === 'forest' || data.scene === 'camp' ? data.scene : 'camp',
     host: data.host === 'parent' ? 'parent' : 'child',
     metParent: !!data.metParent,
-    hasPlayed: !!data.hasPlayed,
-    settings,
-    valley,
-    forest,
-    said: Array.isArray(data.said) ? data.said.filter((x) => typeof x === 'string').slice(-40) : [],
+    hasPlayed: data.hasPlayed !== false,
+    valley: {
+      status: valleyStatus,
+      trials: strings(data.valley?.trials),
+      tries: num(data.valley?.tries),
+      lastKind: data.valley?.lastKind ?? null,
+      puzzle: valleyPuzzle,
+    },
+    forest: {
+      status: forestOpen ? (forestStatus === 'locked' ? 'available' : forestStatus) : 'locked',
+      trials: strings(data.forest?.trials),
+      tries: num(data.forest?.tries),
+      lastKind: data.forest?.lastKind ?? null,
+      puzzle: forestPuzzle,
+    },
+    said: strings(data.said).slice(-40),
     sawValleyCoach: !!data.sawValleyCoach,
     sawForestCoach: !!data.sawForestCoach,
     sawPanHint: !!data.sawPanHint,
+    secret: normalizeSecret(data.secret),
+    lastDiscovery: typeof data.lastDiscovery === 'string' ? data.lastDiscovery : null,
+    sharedWithParent: !!data.sharedWithParent,
   };
-  return { save, repaired };
 }
 
-function normalizeSettings(input: Settings | undefined, fallback: Settings): Settings {
-  if (!input) return fallback;
+function normalizeSettings(input: Partial<Settings> | undefined): Settings {
+  const d = defaultSettings();
+  if (!input) return d;
   const rest = input.restMin === 15 || input.restMin === 30 ? input.restMin : 0;
   const scaffold = input.scaffold === 'low' || input.scaffold === 'high' ? input.scaffold : 'mid';
+  const backpack = input.backpack === 'dot' || input.backpack === 'stripe' ? input.backpack : 'leaf';
   return {
-    music: clamp01(input.music, fallback.music),
-    sfx: clamp01(input.sfx, fallback.sfx),
+    music: clamp01(input.music, d.music),
+    sfx: clamp01(input.sfx, d.sfx),
     scaffold,
     restMin: rest,
     reduceMotion: !!input.reduceMotion,
     muted: !!input.muted,
+    backpack,
+    weiQuiet: !!input.weiQuiet,
+    onlineCompanion: !!input.onlineCompanion,
+    sampleBoth: !!input.sampleBoth,
+    introSeen: !!input.introSeen,
   };
 }
 
-function clamp01(n: number, fallback: number): number {
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(1, Math.max(0, n));
-}
-
-function normalizeChapter<T>(input: (Chapter & { puzzle?: T }) | undefined, puzzle: T): Chapter & { puzzle: T } {
-  const clues = Array.isArray(input?.clues) ? input.clues.filter((c) => typeof c === 'string').slice(0, 24) : [];
-  const trials = Array.isArray(input?.trials) ? input.trials.filter((c) => typeof c === 'string').slice(0, 8) : [];
-  const status: ChapterStatus =
-    input?.status === 'active' || input?.status === 'complete' ? input.status : 'available';
+function normalizeSecret(input: SecretSetup | null | undefined): SecretSetup | null {
+  if (!input || !input.active) return null;
   return {
-    status,
-    clues,
-    trials,
-    tries: Number.isFinite(input?.tries) ? Math.max(0, Math.floor(input!.tries)) : 0,
-    lastKind: typeof input?.lastKind === 'string' ? input.lastKind : null,
-    puzzle,
+    active: true,
+    chapter: input.chapter === 'forest' ? 'forest' : 'valley',
+    setter: input.setter === 'parent' ? 'parent' : 'child',
+    capacity: input.capacity === 1 || input.capacity === 3 ? input.capacity : 2,
+    ferryOpen: input.ferryOpen !== false,
+    wind: input.wind === 'still' ? 'still' : 'breeze',
+    note: typeof input.note === 'string' ? input.note.slice(0, 40) : '',
   };
+}
+
+function statusOf(v: unknown, fallback: ChapterStatus): ChapterStatus {
+  return v === 'locked' || v === 'available' || v === 'active' || v === 'complete' ? v : fallback;
+}
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, 12) : [];
+}
+
+function num(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+}
+
+function clamp01(n: unknown, fallback: number): number {
+  return typeof n === 'number' && Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : fallback;
 }
 
 function safeValley(p: ValleyPuzzle | undefined): ValleyPuzzle {
@@ -211,26 +279,41 @@ function safeForest(p: ForestPuzzle | undefined): ForestPuzzle {
   }
 }
 
-function samePuzzle(a: ValleyPuzzle, b: ValleyPuzzle | undefined): boolean {
-  if (!b) return false;
-  return a.gap === b.gap && a.support === !!b.support && a.cart === b.cart && a.left === b.left && a.right === b.right;
-}
-
-function sameForest(a: ForestPuzzle, b: ForestPuzzle | undefined): boolean {
-  if (!b || !b.stones) return false;
-  return (
-    a.flowers === b.flowers &&
-    a.mushrooms === b.mushrooms &&
-    a.screen === !!b.screen &&
-    a.logMoved === !!b.logMoved &&
-    a.stones[0] === b.stones[0] &&
-    a.stones[1] === b.stones[1] &&
-    a.stones[2] === b.stones[2]
-  );
-}
-
-export function writeSave(save: SaveData): { ok: true } | { ok: false } {
+export const tabId = (() => {
   try {
+    const existing = sessionStorage.getItem('xiaogui.tab');
+    if (existing) return existing;
+    const id = Math.random().toString(36).slice(2, 10);
+    sessionStorage.setItem('xiaogui.tab', id);
+    return id;
+  } catch {
+    return 'solo';
+  }
+})();
+
+export function otherTabHoldsLock(): boolean {
+  try {
+    const raw = localStorage.getItem(LOCK);
+    if (!raw) return false;
+    const lock = JSON.parse(raw) as { tab?: string; t?: number };
+    return !!lock.tab && lock.tab !== tabId && Date.now() - (lock.t ?? 0) < 4500;
+  } catch {
+    return false;
+  }
+}
+
+export function claimLock(): void {
+  try {
+    localStorage.setItem(LOCK, JSON.stringify({ tab: tabId, t: Date.now() }));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function writeSave(save: SaveData): { ok: true } | { ok: false; reason: 'storage' | 'lock' } {
+  if (otherTabHoldsLock()) return { ok: false, reason: 'lock' };
+  try {
+    claimLock();
     const raw = JSON.stringify(save);
     const wrapped = JSON.stringify({ sum: hash(raw), raw });
     const prev = localStorage.getItem(KEY);
@@ -238,7 +321,7 @@ export function writeSave(save: SaveData): { ok: true } | { ok: false } {
     localStorage.setItem(KEY, wrapped);
     return { ok: true };
   } catch {
-    return { ok: false };
+    return { ok: false, reason: 'storage' };
   }
 }
 
@@ -251,4 +334,33 @@ export function clearSave(settings: Settings): SaveData {
     /* ignore */
   }
   return next;
+}
+
+/** 不含语音、姓名和出题人私话。 */
+export function exportProgress(save: SaveData): string {
+  return JSON.stringify(
+    {
+      game: 'xiaoguidao',
+      scene: save.scene,
+      valley: save.valley.status,
+      forest: save.forest.status,
+      backpack: save.settings.backpack,
+      hint: save.settings.scaffold,
+      boxes: {
+        cart: save.valley.puzzle.cart,
+        bank: save.valley.puzzle.bank,
+        dock: save.valley.puzzle.dock,
+        byBridge: save.valley.puzzle.byBridge,
+        byFerry: save.valley.puzzle.byFerry,
+      },
+      evidenceIds: save.valley.puzzle.evidence,
+      forestFlags: {
+        windowOpen: save.forest.puzzle.windowOpen,
+        signFixed: save.forest.puzzle.signFixed,
+        wind: save.forest.puzzle.wind,
+      },
+    },
+    null,
+    2,
+  );
 }

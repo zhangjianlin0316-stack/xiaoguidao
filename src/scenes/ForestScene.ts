@@ -1,17 +1,27 @@
 import Phaser from 'phaser';
 import { makeRig, type Rig } from '../actors';
 import { audio } from '../audio';
-import { childHasIdea, companion, type HintOffer, type TalkReason } from '../companion';
-import { CLUES } from '../copy';
+import { childHasIdea, companion, type CompanionContext, type TalkReason } from '../companion';
+import { FACTS } from '../copy';
 import { makeFireflies, makeMotes, type Fireflies, type Motes } from '../fx';
 import { forest as L, SH, SW } from '../layouts';
-import { forestTrial, freshForest, placeOnStone, takeFromStone, windy, type ForestPuzzle, type ForestTrial } from '../puzzles';
-import { motion, noteOnce, syncBackdrop, travel, tween } from '../sceneKit';
+import {
+  fastenSign,
+  forestDone,
+  hearKeeper,
+  hearSquirrel,
+  isKnocking,
+  lookBranch,
+  lookSign,
+  noteObservation,
+  toggleFan,
+  toggleWindow,
+  type ForestPuzzle,
+} from '../puzzles';
+import { noteOnce, syncBackdrop, travel, tween } from '../sceneKit';
 import { game, persist, pushEvent, remember, setScene } from '../state';
 import { nearest, StageView } from '../stage';
 import { ui } from '../ui';
-
-type Sel = 'flower' | 'mushroom' | null;
 
 export class ForestScene extends Phaser.Scene {
   private back: Phaser.GameObjects.Image | null = null;
@@ -19,15 +29,16 @@ export class ForestScene extends Phaser.Scene {
   private hero!: Rig;
   private parentRig!: Rig;
   private wei!: Rig;
-  private lamp!: Rig;
+  private squirrel!: Phaser.GameObjects.Image;
+  private keeper!: Rig;
+  private cabin!: Phaser.GameObjects.Image;
+  private windowGlow!: Phaser.GameObjects.Image;
+  private sign!: Phaser.GameObjects.Image;
+  private branch!: Phaser.GameObjects.Image;
+  private fan!: Phaser.GameObjects.Image;
+  private pulse!: Phaser.GameObjects.Image;
   private motes!: Motes;
   private flies!: Fireflies;
-  private glows: Phaser.GameObjects.Image[] = [];
-  private plants: Phaser.GameObjects.Image[] = [];
-  private screenSprite!: Phaser.GameObjects.Image;
-  private logSprite!: Phaser.GameObjects.Image;
-  private rings: Phaser.GameObjects.Image[] = [];
-  private selection: Sel = null;
   private busy = false;
   private lastInteract = 0;
   private vignette = false;
@@ -37,69 +48,80 @@ export class ForestScene extends Phaser.Scene {
   }
 
   create(): void {
+    if (!game.save.settings.sampleBoth && game.save.valley.status !== 'complete' && game.save.forest.status === 'locked') {
+      travel(this, 'camp', '营地', '森林还没开门');
+      return;
+    }
     setScene('forest');
-    if (game.save.forest.status === 'available') game.save.forest.status = 'active';
+    if (game.save.forest.status === 'locked' || game.save.forest.status === 'available') game.save.forest.status = 'active';
     audio.ambient('forest');
     audio.unlock();
-    this.cameras.main.setBackgroundColor('#1a2344');
+    this.cameras.main.setBackgroundColor('#e7b48a');
     this.stage = new StageView(this, SW, SH);
     this.stage.root.setDepth(5);
-    const board = this.add.image(0, 0, 'board-forest').setOrigin(0, 0);
-    this.stage.root.add(board);
-    this.glows = L.stones.map((s) =>
-      this.add.image(s.x, L.pathY - 20, 'glow').setBlendMode(Phaser.BlendModes.ADD).setTint(0xe7ff9a).setScale(1.4).setAlpha(0),
-    );
-    this.plants = L.stones.map((s) => this.add.image(s.x, L.pathY - 46, 'flower').setScale(0.45).setVisible(false));
-    this.screenSprite = this.add.image(L.screenX, L.screenY, 'screen').setScale(0.7).setVisible(false);
-    this.logSprite = this.add.image(L.logX, L.logY, 'log-big').setScale(0.8);
-    this.rings = L.stones.map((s) => this.add.image(s.x, L.pathY - 10, 'ring').setVisible(false));
-    this.stage.root.add([...this.glows, ...this.plants, this.screenSprite, this.logSprite, ...this.rings]);
-    this.lamp = makeRig(this, 'lamp', 0.3);
-    this.hero = makeRig(this, 'child', 0.34);
-    this.parentRig = makeRig(this, 'parent', 0.4);
-    this.wei = makeRig(this, 'wei', 0.3);
-    this.stage.root.add([this.lamp.root, this.hero.root, this.parentRig.root, this.wei.root]);
-    this.lamp.root.setPosition(L.lampX, L.pathY);
-    this.flies = makeFireflies(
-      this,
-      this.stage.root,
-      [
-        { x: 160, y: 180 },
-        { x: 240, y: 240 },
-        { x: 900, y: 160 },
-        { x: 1400, y: 200 },
-        { x: 700, y: 300 },
-        { x: 1100, y: 250 },
-      ],
-    );
+    this.stage.root.add(this.add.image(0, 0, 'board-forest').setOrigin(0, 0));
+    this.cabin = this.add.image(250, 430, 'window-frame').setScale(0.9);
+    this.windowGlow = this.add.image(250, 420, 'glow').setTint(0xffd27a).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.35);
+    this.sign = this.add.image(340, 470, 'sign').setScale(0.7);
+    this.branch = this.add.image(430, 300, 'leaf').setScale(2.2);
+    this.fan = this.add.image(560, 560, 'fan').setScale(0.6);
+    this.pulse = this.add.image(340, 450, 'ring').setTint(0xffe08a).setVisible(false);
+    this.squirrel = this.add.image(700, 560, 'squirrel').setScale(0.55);
+    this.keeper = makeRig(this, 'elder', 0.3);
+    this.keeper.root.setPosition(150, 560);
+    this.hero = makeRig(this, 'child', 0.32);
+    this.parentRig = makeRig(this, 'parent', 0.38);
+    this.wei = makeRig(this, 'wei', 0.26);
+    this.stage.root.add([
+      this.cabin,
+      this.windowGlow,
+      this.branch,
+      this.sign,
+      this.pulse,
+      this.fan,
+      this.squirrel,
+      this.keeper.root,
+      this.hero.root,
+      this.parentRig.root,
+      this.wei.root,
+    ]);
+    this.flies = makeFireflies(this, this.stage.root, [
+      { x: 180, y: 180 },
+      { x: 900, y: 160 },
+      { x: 1280, y: 200 },
+    ]);
     this.motes = makeMotes(this, this.stage.root, true);
     this.layout();
-    this.stage.centerOn(800);
+    this.stage.centerOn(480);
     if (!this.vignette) {
-      this.cameras.main.postFX?.addVignette(0.5, 0.45, 0.78, 0.28);
+      this.cameras.main.postFX?.addVignette(0.5, 0.45, 0.8, 0.22);
       this.vignette = true;
     }
-    this.placeActors();
-    this.refresh();
     this.stage.onTap = (x, y) => this.onTap(x, y);
     ui.playMode(true);
     ui.setHandlers({
       onTray: (id) => this.onTray(id),
-      onTest: () => void this.onTest(),
+      onTest: () => this.tryFinish(),
       onBack: () => travel(this, 'camp', '营地', '回来了'),
-      onHost: () => this.onHost(),
-      onPan: (dir) => this.stage.nudge(dir * 180),
+      onHost: () => this.placeActors(),
+      onPan: (dir) => this.stage.nudge(dir * 160),
+      onReplay: () => ui.caption(game.lastLine, false, 'record'),
+      onDemo: () => this.demo(),
     });
     this.expose();
+    this.refresh();
+    this.placeActors();
     noteOnce();
     this.lastInteract = this.time.now;
-    if (!game.save.sawForestCoach) {
-      game.save.sawForestCoach = true;
-      persist();
-      this.time.delayedCall(500, () => this.speak('arrive', '小路有点暗。先看看风、花，还有路边的光。'));
-    } else this.speak('arrive', '又回到林子里了。小灯还在等一条亮的路。');
-    this.cameras.main.fadeIn(360, 12, 18, 28);
-    const idle = this.time.addEvent({ delay: 2500, loop: true, callback: () => this.idle() });
+    const p = this.pz();
+    this.speak(
+      'arrive',
+      p.wind === 'breeze'
+        ? '驿站要开窗透气。窗外有「嗒、嗒」。松鼠觉得有人在敲。'
+        : '风停了，嗒嗒也停了。松鼠说刚才有人敲过窗。',
+    );
+    this.cameras.main.fadeIn(360, 40, 28, 20);
+    const idle = this.time.addEvent({ delay: 3000, loop: true, callback: () => this.idle() });
     const key = (ev: KeyboardEvent) => this.onKey(ev);
     window.addEventListener('keydown', key);
     this.scale.on('resize', this.layout, this);
@@ -116,303 +138,262 @@ export class ForestScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
-    for (const rig of [this.hero, this.parentRig, this.wei, this.lamp]) rig.update(time);
+    for (const rig of [this.hero, this.parentRig, this.wei, this.keeper]) rig.update(time);
     this.flies.update(time);
-    const wind = windy(this.puzzle()) ? 1.4 : 0.2;
-    this.motes.update(delta, wind);
-    const lean = windy(this.puzzle()) ? Math.sin(time / 280) * 6 : Math.sin(time / 600) * 1.5;
-    if (this.screenSprite.visible) this.screenSprite.setAngle(lean * 0.3);
-    this.logSprite.setAngle(this.puzzle().logMoved ? -16 : lean * 0.15);
-    const pulse = 0.45 + Math.sin(time / 200) * 0.4;
-    this.rings.forEach((r) => r.setAlpha(pulse));
+    const knocking = isKnocking(this.pz());
+    this.motes.update(delta, knocking || this.pz().wind === 'breeze' ? 1 : 0.15);
+    this.branch.angle = Math.sin(time / 280) * (this.pz().wind === 'breeze' || this.pz().fanOn ? 10 : 2);
+    this.sign.angle = this.pz().signFixed ? 0 : Math.sin(time / 180) * (knocking ? 8 : 2);
+    this.fan.rotation += this.pz().fanOn ? 0.15 : 0;
+    this.pulse.setVisible(knocking);
+    if (knocking) {
+      this.pulse.setScale(0.8 + Math.sin(time / 120) * 0.25);
+      this.pulse.setAlpha(0.45 + Math.sin(time / 120) * 0.4);
+      if (!game.save.settings.muted && Math.floor(time / 420) !== Math.floor((time - delta) / 420)) audio.sfx('knock');
+    }
+    this.windowGlow.setAlpha(this.pz().windowOpen ? 0.85 : 0.25);
   }
 
   private layout = (): void => {
     this.back = syncBackdrop(this, 'forest', this.back);
-    this.stage.layout(78, 150);
+    this.stage.layout(78, 168);
   };
 
-  private puzzle(): ForestPuzzle {
+  private pz(): ForestPuzzle {
     return game.save.forest.puzzle;
   }
 
-  private onTray(id: string): void {
-    if (this.busy || ui.isBlocked()) return;
-    this.lastInteract = this.time.now;
-    const p = this.puzzle();
-    if (id === 'screen') {
-      const next = { ...p, screen: !p.screen };
-      this.commit(next, next.screen ? 'screen' : 'screen-off');
-      return;
-    }
-    if (id === 'log') {
-      const next = { ...p, logMoved: !p.logMoved };
-      this.commit(next, next.logMoved ? 'push-log' : 'push-log-back');
-      audio.sfx('place');
-      return;
-    }
-    if (id === 'flower' && p.flowers <= 0) return;
-    if (id === 'mushroom' && p.mushrooms <= 0) return;
-    if (id !== 'flower' && id !== 'mushroom') return;
-    this.selection = this.selection === id ? null : id;
-    pushEvent('select', id);
-    this.refresh();
-  }
-
-  private onTap(x: number, y: number): void {
-    if (this.busy || ui.isBlocked()) return;
-    this.lastInteract = this.time.now;
-    const p = this.puzzle();
-    const stone = L.stones.findIndex((s) => (x - s.x) ** 2 + (y - (L.pathY - 10)) ** 2 < 70 * 70);
-    if (stone >= 0) {
-      const index = stone as 0 | 1 | 2;
-      if (this.selection) {
-        this.commit(placeOnStone(p, index, this.selection), this.selection);
-        return;
-      }
-      if (p.stones[index]) {
-        this.commit(takeFromStone(p, index), 'take-stone');
-        return;
-      }
-    }
-    const spot = nearest(x, y, [
-      { id: 'f-wind', x: 180, y: 360, r: 70 },
-      { id: 'f-flower', x: 200, y: 500, r: 50 },
-      { id: 'f-mushroom', x: 990, y: 500, r: 46 },
-      { id: 'f-log', x: L.logX, y: L.logY, r: 70 },
-      { id: 'f-reed', x: L.screenX, y: L.screenY, r: 50 },
-      { id: 'f-dark', x: L.stones[1].x, y: L.pathY, r: 40 },
-    ]);
-    if (spot) {
-      if (!game.save.forest.clues.includes(spot.id)) {
-        game.save.forest.clues.push(spot.id);
-        persist();
-      }
-      pushEvent('inspect', spot.id);
-      this.speak('inspect', CLUES[spot.id] ?? '你看了看这里。');
-      return;
-    }
-    if (y > 640) this.walkHero(Phaser.Math.Clamp(x, 80, 700));
-  }
-
   private commit(next: ForestPuzzle, detail: string): void {
-    try {
-      game.save.forest.puzzle = next;
-    } catch {
-      ui.toast('刚才那一下没看清，我们回到试试之前。');
-      return;
-    }
-    this.selection = null;
+    game.save.forest.puzzle = next;
     persist();
-    const kind = detail === 'push-log' || detail === 'push-log-back' ? 'push-log' : detail === 'screen' || detail === 'screen-off' ? 'screen' : 'place';
-    pushEvent(kind, detail);
-    if (detail === 'flower' || detail === 'mushroom') audio.sfx('spark');
-    else audio.sfx('place');
+    pushEvent(detail, detail);
+    this.lastInteract = this.time.now;
     this.refresh();
     this.speak('action');
   }
 
-  private async onTest(): Promise<void> {
+  private onTray(id: string): void {
     if (this.busy || ui.isBlocked()) return;
-    const p = this.puzzle();
-    if (game.save.forest.status === 'complete' && forestTrial(p).ok) {
-      game.save.forest.puzzle = freshForest();
-      game.save.forest.lastKind = null;
-      this.lamp.root.setPosition(L.lampX, L.pathY);
-      this.lamp.face(1);
-      persist();
-      this.refresh();
-      this.speak('arrive', '小路又暗了。可以再试一种留住光的办法。');
-      return;
-    }
-    let result: ForestTrial;
-    try {
-      result = forestTrial(p);
-    } catch {
-      ui.toast('刚才那一下没看清，我们回到试试之前。');
-      return;
-    }
-    game.save.forest.tries += 1;
-    game.save.forest.lastKind = result.kind;
-    game.save.forest.trials = [result.note, ...game.save.forest.trials].slice(0, 8);
-    if (result.ok) game.save.forest.status = 'complete';
-    persist();
-    pushEvent(`trial-forest-${result.kind}`, result.kind);
-    this.busy = true;
-    ui.setTestEnabled(false);
-    this.selection = null;
-    this.refresh();
-    try {
-      await this.animate(result);
-    } catch {
-      ui.toast('刚才那一下没看清，结果已经记下了。');
-    }
-    if (!this.scene.isActive()) return;
-    this.busy = false;
-    this.lamp.setWalking(false);
-    this.speak('result', result.note);
-    if (result.ok) {
-      game.pendingPraise = 'forest';
-      ui.card({
-        kicker: '做到了',
-        title: '小路亮起来了',
-        body: `${result.note}你试了 ${game.save.forest.tries} 次。`,
-        buttons: [
-          { label: '回营地', primary: true, testid: 'result-next', onClick: () => travel(this, 'camp', '营地', '萤火引路') },
-          { label: '再走一次', onClick: () => { ui.closeCard(); void this.onTest(); } },
-        ],
-      });
-    } else {
-      ui.card({
-        kicker: '这次看到的',
-        title: '小灯停下来了',
-        body: result.note,
-        buttons: [{ label: '我再改改', primary: true, testid: 'result-next', onClick: () => ui.closeCard() }],
-      });
-    }
-    this.refresh();
+    const p = this.pz();
+    if (id === 'window') this.commit(toggleWindow(p), 'window');
+    else if (id === 'branch') {
+      const looked = lookBranch(p);
+      this.commit(noteObservation(looked.next), 'branch');
+      this.speak('inspect', looked.note);
+    } else if (id === 'sign') {
+      const looked = lookSign(p);
+      this.commit(noteObservation(looked.next), 'boardsign');
+      this.speak('inspect', looked.note);
+      this.showVibration(looked.note);
+    } else if (id === 'fasten') this.commit(fastenSign(p, !p.signFixed), 'sign');
+    else if (id === 'fan') this.commit(toggleFan(p), 'fan');
+    else if (id === 'squirrel') this.askSquirrel();
+    else if (id === 'keeper') this.askKeeper();
   }
 
-  private async animate(result: ForestTrial): Promise<void> {
-    if (result.kind === 'wind') {
-      const flower = this.plants[0];
-      audio.sfx('spark');
-      await tween(this, flower, { angle: 18, alpha: 0.4 }, 280);
-      this.motes.burst(L.stones[0].x, L.pathY - 40, 0xe7ff9a, 12);
-      await tween(this, flower, { angle: 0, alpha: 1 }, 220);
+  private onTap(x: number, y: number): void {
+    if (this.busy || ui.isBlocked()) return;
+    const hit = nearest(x, y, [
+      { id: 'window', x: 250, y: 430, r: 80 },
+      { id: 'sign', x: this.sign.x, y: this.sign.y, r: 50 },
+      { id: 'branch', x: this.branch.x, y: this.branch.y, r: 50 },
+      { id: 'fan', x: this.fan.x, y: this.fan.y, r: 50 },
+      { id: 'squirrel', x: this.squirrel.x, y: this.squirrel.y, r: 60 },
+      { id: 'keeper', x: 150, y: 540, r: 60 },
+    ]);
+    if (!hit) return;
+    if (hit.id === 'squirrel') this.askSquirrel();
+    else if (hit.id === 'keeper') this.askKeeper();
+    else this.onTray(hit.id === 'window' ? 'window' : hit.id);
+  }
+
+  private askSquirrel(): void {
+    this.commit(hearSquirrel(this.pz()), 'squirrel');
+    ui.card({
+      kicker: '松鼠 · 他的猜测',
+      title: '我听见有人敲',
+      body: FACTS['squirrel-guess'],
+      buttons: [
+        { label: '重听', onClick: () => audio.sfx('talk') },
+        { label: '我去看看', primary: true, onClick: () => ui.closeCard() },
+      ],
+    });
+  }
+
+  private askKeeper(): void {
+    this.commit(hearKeeper(this.pz()), 'keeper');
+    ui.card({
+      kicker: '站长 · 她看见的',
+      title: '木牌在晃',
+      body: FACTS['keeper-saw-sign'],
+      buttons: [
+        { label: '重听', onClick: () => audio.sfx('talk') },
+        { label: '去看木牌', primary: true, onClick: () => { ui.closeCard(); this.onTray('sign'); } },
+      ],
+    });
+  }
+
+  private showVibration(note: string): void {
+    const muted = game.save.settings.muted || game.save.settings.sfx <= 0;
+    ui.card({
+      kicker: muted ? '静音也能看' : '窗边',
+      title: isKnocking(this.pz()) ? '嗒、嗒' : '现在没有敲',
+      body: muted ? `${note} 木牌旁边的光圈会跟着振动，不依赖声音。` : note,
+      buttons: [{ label: '知道了', primary: true, testid: 'knock-ok', onClick: () => ui.closeCard() }],
+    });
+  }
+
+  private tryFinish(): void {
+    const p = this.pz();
+    if (!forestDone(p)) {
+      const note = !p.windowOpen
+        ? '窗还关着。驿站需要透气。'
+        : isKnocking(p)
+          ? '窗开了，嗒嗒还在。'
+          : '还可以再看一看是什么在动。';
+      if (isKnocking(p)) game.save.forest.puzzle = { ...p, failedOnce: true };
+      persist();
+      this.speak('result', note);
+      ui.card({
+        kicker: '这次看到的',
+        title: '还没安顿好',
+        body: note,
+        buttons: [{ label: '我再改改', primary: true, testid: 'result-next', onClick: () => ui.closeCard() }],
+      });
+      return;
     }
-    const stopX = result.failAt === null ? L.clearX : L.stones[result.failAt].x - 30;
-    this.lamp.setWalking(true);
-    this.lamp.face(1);
-    await tween(this, this.lamp.root, { x: stopX }, result.ok ? 1600 : 900);
-    this.lamp.setWalking(false);
-    if (!result.ok) {
-      await this.wait(240);
-      this.lamp.face(-1);
-      this.lamp.setWalking(true);
-      await tween(this, this.lamp.root, { x: L.lampX }, 700);
-      this.lamp.setWalking(false);
-      this.lamp.face(1);
-    } else {
-      audio.sfx('success');
-      this.motes.burst(L.clearX, L.pathY - 40, 0xfff0b0, 18);
-      this.lamp.celebrate();
-    }
+    game.save.forest.status = 'complete';
+    game.save.forest.tries += 1;
+    game.save.lastDiscovery = '敲窗的不是人。松动的木牌被风碰到窗框，固定之后，窗可以开着透气。';
+    game.save.forest.trials = [game.save.lastDiscovery, ...game.save.forest.trials].slice(0, 8);
+    persist();
+    audio.sfx('success');
+    this.speak('result', game.save.lastDiscovery);
+    ui.card({
+      kicker: '查清了',
+      title: '夜里的敲窗声',
+      body: `${game.save.lastDiscovery} 要不要把这一件讲给家长听？`,
+      buttons: [
+        {
+          label: '讲给家长',
+          primary: true,
+          testid: 'result-next',
+          onClick: () => {
+            game.save.sharedWithParent = true;
+            game.pendingPraise = 'forest';
+            persist();
+            ui.closeCard();
+            travel(this, 'camp', '营地', '敲窗声');
+          },
+        },
+        {
+          label: '自己留着',
+          onClick: () => {
+            game.save.sharedWithParent = false;
+            game.pendingPraise = 'forest';
+            persist();
+            ui.closeCard();
+            travel(this, 'camp', '营地', '敲窗声');
+          },
+        },
+      ],
+    });
+  }
+
+  private demo(): void {
+    void tween(this, this.sign, { angle: 10 }, 180).then(() => {
+      this.sign.angle = 0;
+    });
+    this.speak('inspect', '我把木牌晃动的样子再演一次。没有替你把它固定住。');
   }
 
   private refresh(): void {
-    const p = this.puzzle();
-    const lights = [0, 1, 2].map((i) => (p.stones[i] === 'flower' && !(i === 0 && windy(p)) ? 2 : p.stones[i] === 'mushroom' ? 1 : 0));
-    this.plants.forEach((img, i) => {
-      const item = p.stones[i];
-      img.setVisible(!!item);
-      if (item) img.setTexture(item === 'flower' ? 'flower' : 'mushroom');
-      img.setPosition(L.stones[i].x, L.pathY - 48);
-    });
-    this.glows.forEach((g, i) => g.setAlpha(lights[i] === 2 ? 0.85 : lights[i] === 1 ? 0.28 : 0));
-    this.screenSprite.setVisible(p.screen);
-    this.logSprite.setPosition(p.logMoved ? L.logX - 40 : L.logX, p.logMoved ? L.logY + 36 : L.logY);
-    this.rings.forEach((r, i) => r.setVisible(!!this.selection && !p.stones[i]));
-    const lit = lights.filter((n) => n >= 2).length;
-    const done = lit === 3;
+    const p = this.pz();
+    const knock = isKnocking(p);
     ui.setHud(
-      '森林 · 萤火引路',
-      done ? '小路可以走通了' : '让三块石头都亮起来，小灯才敢走',
-      `亮着 ${lit}/3`,
+      '森林 · 夜里的敲窗声',
+      forestDone(p) ? '窗开着，敲声停了' : '驿站要开窗透气。先弄清嗒嗒是谁弄出来的。',
+      `${p.wind === 'breeze' ? '有风' : '风停了'} · 窗${p.windowOpen ? '开' : '关'} · 木牌${p.signFixed ? '固定' : '松动'} · ${knock ? '正在嗒嗒' : '没有敲声'}`,
       true,
     );
     ui.setTray(
       [
-        { id: 'flower', label: `月见花 ${p.flowers}`, icon: 'flower', selected: this.selection === 'flower', dim: p.flowers <= 0 },
-        { id: 'mushroom', label: `蘑菇 ${p.mushrooms}`, icon: 'mushroom', selected: this.selection === 'mushroom', dim: p.mushrooms <= 0 },
-        { id: 'screen', label: p.screen ? '收回芦苇屏' : '芦苇屏', icon: 'screen' },
-        { id: 'log', label: p.logMoved ? '放回倒木' : '推开倒木', icon: 'plank-log' },
+        { id: 'window', label: p.windowOpen ? '关窗' : '开窗', icon: 'glow' },
+        { id: 'branch', label: '看树枝', icon: 'leaf' },
+        { id: 'sign', label: '看木牌', icon: 'sign' },
+        { id: 'fasten', label: p.signFixed ? '松开木牌' : '固定木牌', icon: 'sign' },
+        { id: 'fan', label: p.fanOn ? '停下风扇' : '摇风扇', icon: 'fan' },
+        { id: 'squirrel', label: '问松鼠', icon: 'squirrel' },
+        { id: 'keeper', label: '问站长', icon: 'elder' },
       ],
-      this.selection ? '点一块石头，把光放上去' : windy(p) ? '左边在刮风。点材料，再点石头。' : '风小一些了。看看哪块石头还是暗的。',
-      '让小灯走一走',
+      game.save.settings.muted ? '静音时看木牌旁的光圈，嗒嗒会跟着亮。' : '点一下就行，不用拖。',
+      '看看安顿好了吗',
     );
-    ui.setTestEnabled(!this.busy);
-    this.placeActors();
   }
 
   private placeActors(): void {
     this.parentRig.show(game.save.metParent);
-    this.hero.root.setPosition(L.heroX, L.heroY);
-    this.parentRig.root.setPosition(game.save.host === 'parent' ? L.heroX + 50 : L.parentX, L.heroY);
-    this.wei.root.setPosition(L.weiX, L.weiY);
-    this.hero.face(1);
-    this.parentRig.face(1);
-  }
-
-  private onHost(): void {
-    this.placeActors();
-    const heavy = game.save.host === 'child';
-    this.speak('swap', heavy ? '现在小朋友来操作。倒木有点重，也可以请爸爸妈妈一起来推。' : '现在爸爸妈妈来操作。可以先问问小朋友，风把光怎样了。');
-  }
-
-  private walkHero(x: number): void {
-    this.hero.face(x < this.hero.root.x ? -1 : 1);
-    this.hero.setWalking(true);
-    this.tweens.add({
-      targets: this.hero.root,
-      x,
-      duration: motion(360),
-      onComplete: () => this.hero.setWalking(false),
-    });
-  }
-
-  private offer(): HintOffer | undefined {
-    const p = this.puzzle();
-    const last = game.save.forest.lastKind;
-    if (last === 'wind') return { id: 'f-hint-wind', text: '风从哪边来？有没有什么可以让风不直接吹到花？' };
-    if (last === 'dim') return { id: 'f-hint-dim', text: '蘑菇的光，和花上的萤火虫，哪一种更稳？' };
-    if (last === 'dark') return { id: 'f-hint-dark', text: '还有石头是暗的。光要连成一条，小灯才走得过去。' };
-    if (windy(p) && p.stones[0] === 'flower') return { id: 'f-hint-wind', text: '你看叶子往哪边歪？' };
-    return undefined;
+    this.hero.root.setPosition(L.heroX, 640);
+    this.parentRig.root.setPosition(L.heroX + 70, 640);
+    this.wei.root.setPosition(80, 480);
   }
 
   private idle(): void {
-    if (this.busy || ui.isBlocked()) return;
-    this.speak('idle');
+    if (this.busy || ui.isBlocked() || game.save.settings.weiQuiet) return;
+    const p = this.pz();
+    const offer = p.failedOnce && !p.signFixed
+      ? { id: 'f-factor', text: '刚才那一下，嗒嗒还在。要不要换一个正在动的东西再试？' }
+      : p.windowOpen && isKnocking(p)
+        ? { id: 'f-still', text: '窗开着，声音还在。除了窗，还有什么在动？' }
+        : undefined;
+    this.speak('idle', '', offer);
   }
 
-  private speak(reason: TalkReason, situation = ''): void {
-    const line = companion().next({
+  private speak(reason: TalkReason, situation = '', offer?: { id: string; text: string }): void {
+    const ctx: CompanionContext = {
       scene: 'forest',
       host: game.save.host,
       scaffold: game.save.settings.scaffold,
       reason,
-      childHasIdea: childHasIdea(game.events, this.selection !== null),
-      afterFailure: ['wind', 'dim', 'dark'].includes(game.save.forest.lastKind ?? ''),
+      childHasIdea: childHasIdea(game.events, false),
+      afterFailure: this.pz().failedOnce,
       idleMs: this.time.now - this.lastInteract,
       situation,
       lastEvent: game.events[game.events.length - 1],
       recentEvents: game.events,
       saidIds: game.save.said,
-      offerHint: this.offer(),
-    });
+      offerHint: offer,
+      quiet: game.save.settings.weiQuiet,
+      knownFacts: [...this.pz().evidence, ...(this.pz().sawSign ? ['saw-sign'] : [])],
+      online: game.save.settings.onlineCompanion,
+    };
+    const line = companion().next(ctx);
     if (!line) return;
-    if (line.id.startsWith('f-hint') || line.id === 'parent-slow') remember(line.id);
-    ui.caption(line.text, line.echo);
-    if (!line.echo) audio.sfx('talk');
+    if (line.id.startsWith('f-')) remember(line.id);
+    game.lastLine = line.text;
+    const state = game.save.settings.weiQuiet ? 'quiet' : reason === 'result' ? 'record' : line.mood === 'wonder' ? 'wonder' : 'listen';
+    ui.caption(line.text, line.echo, state);
+    if (!line.echo && !game.save.settings.weiQuiet) audio.sfx('talk');
   }
 
   private onKey(ev: KeyboardEvent): void {
-    if (ui.isBlocked()) {
-      if (ev.key === 'Escape') ui.closeCard();
+    if (ev.key === 'Escape') {
+      ui.closeCard();
       return;
     }
-    const map: Record<string, string> = { Digit1: 'flower', Digit2: 'mushroom', Digit3: 'screen', Digit4: 'log' };
+    if (ui.isBlocked()) return;
+    const map: Record<string, string> = {
+      Digit1: 'window',
+      Digit2: 'branch',
+      Digit3: 'sign',
+      Digit4: 'fasten',
+      Digit5: 'fan',
+    };
     if (map[ev.code]) this.onTray(map[ev.code]);
     if (ev.code === 'Space') {
       ev.preventDefault();
-      void this.onTest();
+      this.tryFinish();
     }
-    if (ev.key === 'Escape') ui.caption(null);
-  }
-
-  private wait(ms: number): Promise<void> {
-    return new Promise((resolve) => this.time.delayedCall(motion(ms), () => resolve()));
   }
 
   private expose(): void {
@@ -420,8 +401,8 @@ export class ForestScene extends Phaser.Scene {
     host.__xiao = {
       key: 'forest',
       place: (id: string) => this.onTray(id),
-      tap: (x: number, y: number) => this.onTap(x, y),
-      test: () => void this.onTest(),
+      test: () => this.tryFinish(),
+      knock: () => isKnocking(this.pz()),
     };
   }
 }

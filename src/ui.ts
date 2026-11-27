@@ -1,7 +1,9 @@
 import { icons } from './art';
 import { audio } from './audio';
-import { CLUES } from './copy';
-import { game, persist, resetProgress } from './state';
+import { abortCompanion } from './companion';
+import { FACTS } from './copy';
+import { exportProgress } from './save';
+import { game, persist, resetProgress, takeoverTab } from './state';
 import type { Host, Scaffold } from './save';
 
 export interface TrayItem {
@@ -18,6 +20,8 @@ type Handlers = {
   onBack: () => void;
   onHost: () => void;
   onPan: (dir: -1 | 1) => void;
+  onReplay: () => void;
+  onDemo: () => void;
 };
 
 const handlers: Handlers = {
@@ -26,6 +30,8 @@ const handlers: Handlers = {
   onBack: () => undefined,
   onHost: () => undefined,
   onPan: () => undefined,
+  onReplay: () => undefined,
+  onDemo: () => undefined,
 };
 
 let root: HTMLElement;
@@ -73,6 +79,14 @@ export const ui = {
     hide(byId('dock'));
     wireChrome();
     window.setInterval(restTick, 4000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        window.clearTimeout(captionTimer);
+        persist();
+      } else if (game.lastLine) {
+        ui.toast('点一下继续');
+      }
+    });
   },
   setLoading(text: string | null) {
     const node = byId('loading');
@@ -167,6 +181,7 @@ export const ui = {
       show(byId('dock'));
       this.hideTitle();
       byId('btn-sound').textContent = game.save.settings.muted ? '声音关' : '声音开';
+      byId('btn-mic').style.display = game.save.settings.onlineCompanion ? '' : 'none';
     } else {
       hide(byId('hud'));
       hide(byId('dock'));
@@ -221,7 +236,7 @@ export const ui = {
   setPanVisible(on: boolean) {
     byId('pan-btns').style.display = on ? 'flex' : 'none';
   },
-  caption(text: string | null, quiet = false) {
+  caption(text: string | null, quiet = false, state: 'listen' | 'wonder' | 'record' | 'quiet' = 'listen') {
     window.clearTimeout(captionTimer);
     const node = byId('caption');
     if (!text) {
@@ -231,10 +246,18 @@ export const ui = {
     node.classList.toggle('quiet', quiet);
     const img = node.querySelector('img') as HTMLImageElement;
     if (icons.wei) img.src = icons.wei;
+    const who = node.querySelector('.who');
+    if (who) who.textContent = `小苇 · ${{ listen: '在听', wonder: '在想', record: '在记', quiet: '安静' }[state]}`;
     const p = node.querySelector('p')!;
     p.textContent = text;
+    game.lastLine = text;
     show(node);
-    captionTimer = window.setTimeout(() => hide(node), quiet ? 3400 : 7200);
+    if (document.hidden) return;
+    captionTimer = window.setTimeout(() => hide(node), quiet ? 3400 : 8000);
+  },
+  setWeiState(state: 'listen' | 'wonder' | 'record' | 'quiet') {
+    const who = document.querySelector('#caption .who');
+    if (who) who.textContent = `小苇 · ${{ listen: '在听', wonder: '在想', record: '在记', quiet: '安静' }[state]}`;
   },
   card(opts: { kicker?: string; title: string; body: string; buttons: { label: string; primary?: boolean; testid?: string; onClick: () => void }[] }) {
     modalOpen = true;
@@ -257,6 +280,13 @@ export const ui = {
     card.append(row);
     scrim.append(card);
     show(scrim);
+  },
+  dismiss() {
+    modalOpen = false;
+    titleOpts = null;
+    const scrim = byId('scrim');
+    scrim.replaceChildren();
+    hide(scrim);
   },
   closeCard() {
     modalOpen = false;
@@ -300,6 +330,8 @@ export const ui = {
     if (next.onBack) handlers.onBack = next.onBack;
     if (next.onHost) handlers.onHost = next.onHost;
     if (next.onPan) handlers.onPan = next.onPan;
+    if (next.onReplay) handlers.onReplay = next.onReplay;
+    if (next.onDemo) handlers.onDemo = next.onDemo;
   },
   clearHandlers() {
     handlers.onTray = () => undefined;
@@ -307,6 +339,8 @@ export const ui = {
     handlers.onBack = () => undefined;
     handlers.onHost = () => undefined;
     handlers.onPan = () => undefined;
+    handlers.onReplay = () => undefined;
+    handlers.onDemo = () => undefined;
   },
   openParent() {
     modalOpen = true;
@@ -353,6 +387,29 @@ export const ui = {
     });
     motion.append(box, document.createTextNode(' 减少晃动'));
     card.append(motion);
+    card.append(toggleLine('允许在线理解（默认关闭，撤回后下一句不再联网）', settings.onlineCompanion, (on) => {
+      game.save.settings.onlineCompanion = on;
+      if (!on) {
+        void import('./companion').then((mod) => mod.abortCompanion());
+      }
+      persist();
+    }));
+    card.append(toggleLine('研究：两章同时开放', settings.sampleBoth, (on) => {
+      game.save.settings.sampleBoth = on;
+      if (on && game.save.forest.status === 'locked') game.save.forest.status = 'available';
+      persist();
+    }));
+    const exp = button('导出进度文件');
+    exp.addEventListener('click', () => {
+      const blob = new Blob([exportProgress(game.save)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = 'xiaoguidao-progress.json';
+      link.click();
+      URL.revokeObjectURL(link.href);
+    });
+    card.append(exp);
+    card.append(el('p', 'fine', '公开运营未开启，这版不收集姓名，也不做实名和时段限制。进度文件不含语音。'));
     const clear = button('清除这台设备上的存档');
     clear.addEventListener('click', () => {
       this.card({
@@ -383,8 +440,10 @@ export const ui = {
   },
   openJournal() {
     const lines: string[] = [];
-    for (const id of game.save.valley.clues) lines.push(CLUES[id] ?? id);
-    for (const id of game.save.forest.clues) lines.push(CLUES[id] ?? id);
+    for (const id of game.save.valley.puzzle.evidence) lines.push(FACTS[id] ?? id);
+    for (const id of game.save.forest.puzzle.evidence) lines.push(FACTS[id] ?? id);
+    if (game.save.forest.puzzle.sawSign) lines.push(FACTS['saw-sign']);
+    if (game.save.forest.puzzle.sawBranch) lines.push('树枝在动，但是碰不到窗。');
     const trials = [...game.save.valley.trials, ...game.save.forest.trials].slice(0, 8);
     const body = document.createElement('div');
     const a = el('p', '', lines.length ? '看到的' : '还没有记下发现。点一景点一点，就会出现在这里。');
@@ -415,7 +474,30 @@ export const ui = {
   },
 };
 
+function toggleLine(label: string, checked: boolean, on: (v: boolean) => void): HTMLElement {
+  const field = document.createElement('label');
+  field.className = 'field';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = checked;
+  box.addEventListener('change', () => on(box.checked));
+  field.append(box, document.createTextNode(` ${label}`));
+  return field;
+}
+
 function restTick(): void {
+  if (game.tabBlocked && !modalOpen) {
+    ui.card({
+      kicker: '另一个页面',
+      title: '进度正在那边写',
+      body: '两个页面同时玩时，只保留一处写入。要在这个页面接管吗？',
+      buttons: [
+        { label: '在这里接管', primary: true, onClick: () => { takeoverTab(); ui.closeCard(); } },
+        { label: '先不', onClick: () => ui.closeCard() },
+      ],
+    });
+    return;
+  }
   const mins = game.save.settings.restMin;
   if (!mins || modalOpen) return;
   if (Date.now() < snoozeUntil) return;
@@ -439,9 +521,39 @@ function restTick(): void {
 }
 
 function wireChrome(): void {
+  const mic = byId('btn-mic');
+  let micCancelled = false;
+  mic.addEventListener('pointerdown', () => {
+    micCancelled = false;
+  });
+  mic.addEventListener('pointerleave', () => {
+    if (!micCancelled) {
+      micCancelled = true;
+      abortCompanion();
+      ui.toast('已经取消，没有送出声音。');
+    }
+  });
+  mic.addEventListener('pointerup', () => {
+    if (micCancelled) return;
+    ui.toast('这台设备没有连上语音。可以用下面的句子问，声音不会上传。');
+  });
   byId('btn-journal').addEventListener('click', () => {
     audio.sfx('click');
     ui.openJournal();
+  });
+  byId('btn-quiet').addEventListener('click', () => {
+    game.save.settings.weiQuiet = !game.save.settings.weiQuiet;
+    persist();
+    byId('btn-quiet').textContent = game.save.settings.weiQuiet ? '小苇在听' : '小苇安静';
+    audio.sfx('click');
+  });
+  byId('btn-replay').addEventListener('click', () => {
+    audio.sfx('click');
+    handlers.onReplay();
+  });
+  byId('btn-demo').addEventListener('click', () => {
+    audio.sfx('click');
+    handlers.onDemo();
   });
   byId('btn-back').addEventListener('click', () => {
     audio.sfx('click');
@@ -525,6 +637,10 @@ function hud(): HTMLElement {
   const actions = el('div', 'hud-actions');
   actions.append(
     button('声音开', false, true, 'btn-sound'),
+    button('按住说话', false, true, 'btn-mic'),
+    button('小苇安静', false, true, 'btn-quiet'),
+    button('重听', false, true, 'btn-replay'),
+    button('示范', false, true, 'btn-demo'),
     button('记录', false, true, 'btn-journal'),
     button('小朋友在操作', false, true, 'btn-host'),
     button('家长', false, true, 'btn-parent'),

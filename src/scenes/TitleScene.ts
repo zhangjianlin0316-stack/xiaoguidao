@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { makeRig, type Rig } from '../actors';
 import { audio } from '../audio';
 import { makeClouds, makeFireflies, type Clouds, type Fireflies } from '../fx';
-import { game, label, resetProgress } from '../state';
+import { game, label, persist, resetProgress } from '../state';
 import { noteOnce, syncBackdrop, travel } from '../sceneKit';
 import { ui } from '../ui';
 
@@ -49,15 +49,8 @@ export class TitleScene extends Phaser.Scene {
         const title = key === 'valley' ? '河谷' : key === 'forest' ? '森林' : '营地';
         travel(this, key, title, '上次在这里');
       },
-      onStart: () => {
-        game.recoveryNote = null;
-        game.crashNote = null;
-        travel(this, 'camp', '营地', '石奶奶在等我们');
-      },
-      onNew: () => {
-        resetProgress();
-        travel(this, 'camp', '营地', '新的一天');
-      },
+      onStart: () => this.begin(false),
+      onNew: () => this.begin(true),
     });
     noteOnce();
     this.cameras.main.fadeIn(420, 243, 164, 106);
@@ -79,6 +72,47 @@ export class TitleScene extends Phaser.Scene {
       const span = w + 80;
       b.setPosition(((time * 0.02 * (i + 1) + i * 180) % span) - 40, 70 + i * 28);
       b.setTexture(Math.floor(time / 280 + i) % 2 ? 'bird-2' : 'bird');
+    });
+  }
+
+  private begin(fresh: boolean): void {
+    game.recoveryNote = null;
+    game.crashNote = null;
+    const go = () => {
+      if (fresh) resetProgress();
+      this.pickPack();
+    };
+    if (game.save.settings.introSeen && !fresh) {
+      travel(this, 'camp', '营地', '石奶奶在等我们');
+      return;
+    }
+    ui.card({
+      kicker: '可以跳过',
+      title: '集市快到了',
+      body: '河对岸在等三箱果子。桥头的河狸说，今早有车从这儿过去了。',
+      buttons: [
+        { label: '跳过', testid: 'skip-intro', onClick: () => { game.save.settings.introSeen = true; persist(); go(); } },
+        { label: '听完了', primary: true, testid: 'heard-intro', onClick: () => { game.save.settings.introSeen = true; persist(); go(); } },
+      ],
+    });
+  }
+
+  private pickPack(): void {
+    const choose = (id: 'leaf' | 'dot' | 'stripe') => {
+      game.save.settings.backpack = id;
+      game.save.settings.introSeen = true;
+      persist();
+      travel(this, 'camp', '营地', '桥头在等我们');
+    };
+    ui.card({
+      kicker: '小龟的背包',
+      title: '选一个图案',
+      body: '选好就开始。图案只是装饰，三条路都走得通。',
+      buttons: [
+        { label: '叶子', primary: true, testid: 'pack-leaf', onClick: () => choose('leaf') },
+        { label: '波点', onClick: () => choose('dot') },
+        { label: '条纹', onClick: () => choose('stripe') },
+      ],
     });
   }
 

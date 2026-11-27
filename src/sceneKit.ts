@@ -24,7 +24,7 @@ export function syncBackdrop(
 }
 
 export function travel(scene: Phaser.Scene, key: string, title: string, sub: string): void {
-  ui.closeCard();
+  ui.dismiss();
   ui.flash(title, sub);
   scene.cameras.main.fadeOut(300, 16, 24, 32);
   scene.time.delayedCall(280, () => {

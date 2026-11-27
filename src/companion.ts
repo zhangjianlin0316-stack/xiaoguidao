@@ -1,3 +1,4 @@
+import { leaksUnknownFact } from './puzzles';
 import type { Host, Scaffold } from './save';
 
 /**
@@ -33,6 +34,10 @@ export interface CompanionContext {
   recentEvents: GameEvent[];
   saidIds: string[];
   offerHint?: HintOffer;
+  quiet: boolean;
+  /** 孩子已经亲眼见过或角色公开说过的事实。模型若说出名单外的结论，改用本地回复。 */
+  knownFacts: string[];
+  online: boolean;
 }
 
 export interface CompanionLine {
@@ -54,25 +59,20 @@ export function childHasIdea(events: GameEvent[], selecting: boolean, now = Date
 }
 
 const ECHO: Record<string, string> = {
-  long: '你把长木板放到缺口上了。',
-  short: '你放上了一块短木板。',
-  log: '你把圆木架到缺口上了。',
-  stone: '你把溪石垫到裂开的木板下面。',
-  'stone-off': '你把溪石拿回来了。',
-  'gap-off': '你把桥上的材料拿回来了。',
-  flower: '你把月见花放在这块石头旁边。',
-  mushroom: '你放了一朵会发光的蘑菇。',
-  'take-stone': '你把这块石头上的东西拿回来了。',
-  screen: '你把芦苇屏立在风来的那边。',
-  'screen-off': '你把芦苇屏收起来了。',
-  unload: '你从车上拿下来一筐。',
-  load: '你又装上一筐。',
-  'push-log': '你把倒木推开，露出避风的角落。',
-  'push-log-back': '你把倒木放回原来的地方。',
+  unload: '你从车上拿下来一箱。',
+  load: '你又装上一箱。',
+  'to-dock': '你把一箱放到渡船上。',
+  'from-dock': '你把一箱从渡船拿回岸边。',
+  window: '你动了窗子。',
+  sign: '你动了那块木牌。',
+  fan: '你摇了风扇。',
+  branch: '你在看树枝。',
+  boardsign: '你在看木牌。',
 };
 
 export class RuleBrain implements CompanionBrain {
   next(ctx: CompanionContext): CompanionLine | null {
+    if (ctx.quiet && ctx.reason !== 'result') return null;
     if (ctx.reason === 'result' || ctx.reason === 'inspect' || ctx.reason === 'arrive' || ctx.reason === 'swap') {
       if (!ctx.situation.trim()) return null;
       const id = `${ctx.reason}:${ctx.lastEvent?.detail ?? ctx.situation.slice(0, 12)}`;
@@ -98,13 +98,13 @@ export class RuleBrain implements CompanionBrain {
       return { id: `echo:${detail}:${ctx.lastEvent?.t ?? 0}`, text, echo: true, mood: 'quiet' };
     }
     if (ctx.reason === 'idle') {
-      if (ctx.childHasIdea) return null;
+      if (ctx.quiet || ctx.childHasIdea) return null;
       if (!ctx.offerHint) return null;
       if (ctx.scaffold === 'low') return null;
       if (ctx.saidIds.includes(ctx.offerHint.id)) return null;
       if (ctx.scaffold === 'mid' && !ctx.afterFailure) return null;
-      const wait = ctx.scaffold === 'high' ? 8000 : 12000;
-      if (ctx.idleMs < wait) return null;
+      if (ctx.offerHint.text.includes('你可以问谁')) return null;
+      if (ctx.idleMs < 45000) return null;
       return { id: ctx.offerHint.id, text: ctx.offerHint.text, echo: false, mood: 'wonder' };
     }
     return null;
@@ -127,6 +127,7 @@ const SYSTEM = `你是「小苇」，小龟岛上的芦苇小精灵，陪小朋�
 export class LlmBrain implements CompanionBrain {
   private cache = new Map<string, CompanionLine>();
   private inflight: AbortController | null = null;
+  private epoch = 0;
 
   constructor(
     private endpoint: string,
@@ -134,17 +135,25 @@ export class LlmBrain implements CompanionBrain {
     private fallback: CompanionBrain,
   ) {}
 
+  abort(): void {
+    this.epoch += 1;
+    this.inflight?.abort();
+    this.inflight = null;
+    this.cache.clear();
+  }
+
   next(ctx: CompanionContext): CompanionLine | null {
     const ruled = this.fallback.next(ctx);
+    if (!ctx.online || ctx.quiet) return ruled;
     if (ctx.reason !== 'idle' && ctx.reason !== 'action') return ruled;
     const key = signature(ctx);
     const hit = this.cache.get(key);
-    if (hit) return hit;
-    this.fetchLater(key, ctx);
+    if (hit) return leaksUnknownFact(hit.text, ctx.knownFacts) ? ruled : hit;
+    this.fetchLater(key, ctx, this.epoch);
     return ruled;
   }
 
-  private fetchLater(key: string, ctx: CompanionContext): void {
+  private fetchLater(key: string, ctx: CompanionContext, epoch: number): void {
     this.inflight?.abort();
     const ac = new AbortController();
     this.inflight = ac;
@@ -164,18 +173,15 @@ export class LlmBrain implements CompanionBrain {
     })
       .then((r) => r.json())
       .then((data: { choices?: { message?: { content?: string } }[]; text?: string }) => {
+        if (epoch !== this.epoch) return;
         const text = data?.choices?.[0]?.message?.content ?? data?.text ?? '';
-        if (typeof text === 'string' && text.trim()) {
-          this.cache.set(key, {
-            id: `llm:${key}`,
-            text: text.trim().replace(/\s+/g, ' ').slice(0, 80),
-            echo: ctx.childHasIdea,
-            mood: 'wonder',
-          });
-        }
+        if (typeof text !== 'string' || !text.trim()) return;
+        const clean = text.trim().replace(/\s+/g, ' ').slice(0, 80);
+        if (leaksUnknownFact(clean, ctx.knownFacts)) return;
+        this.cache.set(key, { id: `llm:${key}`, text: clean, echo: ctx.childHasIdea, mood: 'wonder' });
       })
       .catch(() => {
-        /* 规则伙伴继续说 */
+        /* 切回本地回复 */
       })
       .finally(() => {
         window.clearTimeout(timer);
@@ -209,4 +215,8 @@ export function companion(): CompanionBrain {
   const endpoint = import.meta.env.VITE_LLM_ENDPOINT?.trim();
   brain = endpoint ? new LlmBrain(endpoint, import.meta.env.VITE_LLM_KEY, rules) : rules;
   return brain;
+}
+
+export function abortCompanion(): void {
+  if (brain && 'abort' in brain && typeof brain.abort === 'function') brain.abort();
 }

@@ -1,8 +1,10 @@
-import type { GameEvent } from './companion';
+import { abortCompanion, type GameEvent } from './companion';
 import {
+  claimLock,
   clearSave,
   freshSave,
   loadSave,
+  otherTabHoldsLock,
   resumeLabel,
   writeSave,
   type SaveData,
@@ -17,6 +19,8 @@ export interface Runtime {
   events: GameEvent[];
   pendingPraise: 'valley' | 'forest' | null;
   sessionStartedAt: number;
+  tabBlocked: boolean;
+  lastLine: string | null;
 }
 
 function boot(): Runtime {
@@ -46,6 +50,8 @@ function boot(): Runtime {
     events: [],
     pendingPraise: null,
     sessionStartedAt,
+    tabBlocked: false,
+    lastLine: null,
   };
 }
 
@@ -53,10 +59,19 @@ export const game = boot();
 
 export function persist(): void {
   const wrote = writeSave(game.save);
-  if (!wrote.ok) game.memoryOnly = true;
+  if (wrote.ok) game.tabBlocked = false;
+  else if (wrote.reason === 'lock') game.tabBlocked = true;
+  else game.memoryOnly = true;
+}
+
+export function takeoverTab(): void {
+  claimLock();
+  game.tabBlocked = false;
+  persist();
 }
 
 export function setScene(scene: SceneId): void {
+  if (game.save.scene !== scene) abortCompanion();
   if (scene === 'camp' || scene === 'valley' || scene === 'forest') {
     game.save.scene = scene;
     game.save.hasPlayed = true;
@@ -99,6 +114,11 @@ window.addEventListener('pagehide', () => {
     /* ignore */
   }
 });
+
+window.setInterval(() => {
+  if (otherTabHoldsLock()) game.tabBlocked = true;
+  else if (!game.tabBlocked) claimLock();
+}, 2000);
 
 window.addEventListener('error', () => {
   try {

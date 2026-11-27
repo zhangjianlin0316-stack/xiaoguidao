@@ -1,282 +1,296 @@
-export type GapPiece = 'long' | 'short' | 'log' | null;
-export type Sock = 'flower' | 'mushroom' | null;
+export type BoxPlace = 'cart' | 'bank' | 'dock';
 
 export interface ValleyPuzzle {
-  gap: GapPiece;
-  support: boolean;
   cart: number;
-  left: number;
-  right: number;
+  bank: number;
+  dock: number;
+  byBridge: number;
+  byFerry: number;
+  evidence: string[];
+  /** 桥还能送过去的最多箱数。默认 2：三箱会沉，两箱会沉一点但仍过去。 */
+  capacity: 1 | 2 | 3;
+  ferryOpen: boolean;
 }
 
-export type ValleyKind = 'empty' | 'gap' | 'short' | 'bend' | 'crossed';
+export type BridgeKind = 'empty' | 'steady' | 'dip' | 'sink';
 
-export interface ValleyTrial {
-  kind: ValleyKind;
-  where: 'crack' | 'gap' | null;
+export interface BridgeTrial {
+  kind: BridgeKind;
   delivered: number;
   done: boolean;
   note: string;
   next: ValleyPuzzle;
 }
 
-export interface ForestPuzzle {
-  stones: [Sock, Sock, Sock];
-  screen: boolean;
-  logMoved: boolean;
-  flowers: number;
-  mushrooms: number;
+export interface FerryTrial {
+  ok: boolean;
+  delivered: number;
+  done: boolean;
+  note: string;
+  next: ValleyPuzzle;
 }
 
-export type ForestKind = 'wind' | 'dim' | 'dark' | 'win';
+export type WindKind = 'breeze' | 'still';
 
-export interface ForestTrial {
-  ok: boolean;
-  lights: [number, number, number];
-  failAt: number | null;
-  kind: ForestKind;
-  note: string;
+export interface ForestPuzzle {
+  wind: WindKind;
+  windowOpen: boolean;
+  signFixed: boolean;
+  fanOn: boolean;
+  sawBranch: boolean;
+  sawSign: boolean;
+  evidence: string[];
+  /** 研究编码，不作为通关条件。 */
+  distinguished: boolean;
+  recreated: boolean;
+  changedFactor: boolean;
+  failedOnce: boolean;
 }
 
 export function freshValley(): ValleyPuzzle {
-  return { gap: null, support: false, cart: 3, left: 0, right: 0 };
-}
-
-export function freshForest(): ForestPuzzle {
   return {
-    stones: [null, null, null],
-    screen: false,
-    logMoved: false,
-    flowers: 3,
-    mushrooms: 2,
+    cart: 3,
+    bank: 0,
+    dock: 0,
+    byBridge: 0,
+    byFerry: 0,
+    evidence: [],
+    capacity: 2,
+    ferryOpen: true,
   };
 }
 
-export function valleySum(p: ValleyPuzzle): number {
-  return p.cart + p.left + p.right;
+export function freshForest(wind: WindKind = 'breeze'): ForestPuzzle {
+  return {
+    wind,
+    windowOpen: false,
+    signFixed: false,
+    fanOn: false,
+    sawBranch: false,
+    sawSign: false,
+    evidence: [],
+    distinguished: false,
+    recreated: false,
+    changedFactor: false,
+    failedOnce: false,
+  };
 }
 
-export function clampValley(p: ValleyPuzzle): ValleyPuzzle {
-  const cart = clamp(p.cart);
-  const left = clamp(p.left);
-  const right = clamp(p.right);
-  const sum = cart + left + right;
-  if (sum === 3) return { ...p, cart, left, right };
-  return freshValley();
+export function valleyTotal(p: ValleyPuzzle): number {
+  return p.cart + p.bank + p.dock + p.byBridge + p.byFerry;
 }
 
-function clamp(n: number): number {
+export function delivered(p: ValleyPuzzle): number {
+  return p.byBridge + p.byFerry;
+}
+
+export function valleyDone(p: ValleyPuzzle): boolean {
+  return delivered(p) >= 3;
+}
+
+function box(n: number): number {
   if (!Number.isFinite(n) || n < 0) return 0;
   return Math.min(3, Math.floor(n));
 }
 
-export function failWhere(p: ValleyPuzzle): 'crack' | 'gap' | null {
-  if (!p.gap || p.gap === 'short') return 'gap';
-  const crack = p.support ? 3 : 1;
-  const gapS = p.gap === 'long' ? 3 : 2;
-  if (p.cart > crack) return 'crack';
-  if (p.cart > gapS) return 'gap';
-  return null;
+export function clampValley(p: ValleyPuzzle): ValleyPuzzle {
+  const capacity = p.capacity === 1 || p.capacity === 3 ? p.capacity : 2;
+  const next: ValleyPuzzle = {
+    cart: box(p.cart),
+    bank: box(p.bank),
+    dock: box(p.dock),
+    byBridge: box(p.byBridge),
+    byFerry: box(p.byFerry),
+    evidence: Array.isArray(p.evidence) ? p.evidence.filter((x) => typeof x === 'string') : [],
+    capacity,
+    ferryOpen: p.ferryOpen !== false,
+  };
+  if (valleyTotal(next) !== 3) return { ...freshValley(), capacity, ferryOpen: next.ferryOpen };
+  if (!next.ferryOpen) {
+    next.bank += next.dock;
+    next.dock = 0;
+  }
+  return next;
 }
 
-export function valleyTrial(p: ValleyPuzzle): ValleyTrial {
+export function judgeBridge(boxes: number, capacity: number): BridgeKind {
+  if (boxes <= 0) return 'empty';
+  if (boxes > capacity) return 'sink';
+  if (boxes === capacity && capacity < 3) return 'dip';
+  return 'steady';
+}
+
+export function trialBridge(p: ValleyPuzzle): BridgeTrial {
   const cur = clampValley(p);
-  if (cur.right >= 3) {
+  const kind = judgeBridge(cur.cart, cur.capacity);
+  if (kind === 'sink') {
+    const heavy = cur.cart >= 3 ? '三箱一起' : `${cur.cart} 箱一起`;
     return {
-      kind: 'crossed',
-      where: null,
+      kind,
       delivered: 0,
-      done: true,
-      note: '果子已经都在对岸了。',
-      next: { ...cur, cart: 0, left: 0, right: 3 },
-    };
-  }
-  if (cur.cart === 0 && cur.left === 0) {
-    return {
-      kind: 'empty',
-      where: null,
-      delivered: 0,
-      done: false,
-      note: '这边没有要送的果子了。',
+      done: valleyDone(cur),
+      note: `${heavy}，桥板沉下去，车退回了岸边。箱子还在车上。`,
       next: cur,
     };
   }
-  if (!cur.gap) {
+  if (kind === 'empty') {
     return {
-      kind: 'gap',
-      where: 'gap',
+      kind,
       delivered: 0,
       done: false,
-      note: '缺口还空着，车轮没处踩，只好退回来。',
+      note: '空车过去了，桥几乎没动。果子还在这边。',
       next: cur,
     };
   }
-  if (cur.gap === 'short') {
-    return {
-      kind: 'short',
-      where: 'gap',
-      delivered: 0,
-      done: false,
-      note: '短木板没有挨到两边，车轮陷进缺口里，又退了回来。',
-      next: cur,
-    };
+  const next = clampValley({ ...cur, byBridge: cur.byBridge + cur.cart, cart: 0 });
+  const done = valleyDone(next);
+  const dip = kind === 'dip' ? '桥板沉了一点，车还是过去了。' : '车稳稳过去了。';
+  const note = done ? `${dip}三箱果子都到了对岸。` : `${dip}这趟送过去 ${cur.cart} 箱，还剩 ${3 - delivered(next)} 箱。`;
+  return { kind, delivered: cur.cart, done, note, next };
+}
+
+export function launchFerry(p: ValleyPuzzle): FerryTrial {
+  const cur = clampValley(p);
+  if (!cur.ferryOpen) {
+    return { ok: false, delivered: 0, done: valleyDone(cur), note: '渡船今天歇着，鹭鸶说要等明天。', next: cur };
   }
-  const where = failWhere(cur);
-  if (where) {
-    const note =
-      where === 'crack'
-        ? '裂开的木板撑不住，弯下去了。果子掉进河里，又漂回岸边。'
-        : '圆木颠了一下，没有托住这么重的车。果子掉进河里，又漂回岸边。';
-    return {
-      kind: 'bend',
-      where,
-      delivered: 0,
-      done: false,
-      note,
-      next: { ...cur, cart: 0, left: cur.left + cur.cart },
-    };
+  if (cur.dock <= 0) {
+    return { ok: false, delivered: 0, done: false, note: '渡口还没有箱子。可以先把箱子放到船上。', next: cur };
   }
-  const delivered = cur.cart;
-  const right = cur.right + delivered;
-  const done = right >= 3;
-  let note: string;
-  if (delivered === 0) {
-    note = '空车慢慢过去了，桥没有出声。果子还在这边岸上。';
-  } else if (done) {
-    note = cur.gap === 'log' ? '圆木有一点颠，不过果子都到了对岸。' : '车稳稳过了桥，果子都到了对岸。';
-  } else {
-    note = `这一趟送过去 ${delivered} 筐。对岸现在有 ${right} 筐，这边还剩 ${cur.left} 筐。`;
-  }
+  const n = cur.dock;
+  const next = clampValley({ ...cur, dock: 0, byFerry: cur.byFerry + n });
+  const done = valleyDone(next);
   return {
-    kind: 'crossed',
-    where: null,
-    delivered,
+    ok: true,
+    delivered: n,
     done,
-    note,
-    next: { ...cur, cart: 0, right, left: cur.left },
+    note: done ? `船把 ${n} 箱送到了对岸。三箱都到了。` : `船把 ${n} 箱送到了对岸。还剩 ${3 - delivered(next)} 箱。`,
+    next,
   };
 }
 
-export function setGap(p: ValleyPuzzle, piece: GapPiece): ValleyPuzzle {
+export function moveBox(p: ValleyPuzzle, from: BoxPlace, to: BoxPlace): ValleyPuzzle | null {
+  if (from === to) return clampValley(p);
   const cur = clampValley(p);
-  if (cur.gap === piece) return { ...cur, gap: null };
-  return { ...cur, gap: piece };
+  if (cur[from] <= 0) return null;
+  if ((from === 'dock' || to === 'dock') && !cur.ferryOpen) return null;
+  const next = { ...cur, [from]: cur[from] - 1, [to]: cur[to] + 1 };
+  return clampValley(next);
 }
 
-export function setSupport(p: ValleyPuzzle, on: boolean): ValleyPuzzle {
-  return { ...clampValley(p), support: on };
+export function addEvidence(p: ValleyPuzzle, id: string): ValleyPuzzle {
+  if (p.evidence.includes(id)) return p;
+  return { ...p, evidence: [...p.evidence, id] };
 }
 
-export function unloadOne(p: ValleyPuzzle): ValleyPuzzle {
-  const cur = clampValley(p);
-  if (cur.cart <= 0) return cur;
-  return { ...cur, cart: cur.cart - 1, left: cur.left + 1 };
+export function clearEvidence(p: ValleyPuzzle): ValleyPuzzle {
+  return { ...p, evidence: [] };
 }
 
-export function loadOne(p: ValleyPuzzle): ValleyPuzzle {
-  const cur = clampValley(p);
-  if (cur.left <= 0 || cur.cart >= 3) return cur;
-  return { ...cur, cart: cur.cart + 1, left: cur.left - 1 };
+export function isKnocking(p: ForestPuzzle): boolean {
+  const air = p.wind === 'breeze' || p.fanOn;
+  return air && !p.signFixed;
 }
 
-export function windy(p: ForestPuzzle): boolean {
-  return !p.screen && !p.logMoved;
-}
-
-export function stoneLight(p: ForestPuzzle, i: number): number {
-  const item = p.stones[i];
-  if (!item) return 0;
-  if (item === 'mushroom') return 1;
-  if (i === 0 && windy(p)) return 0;
-  return 2;
-}
-
-export function forestCounts(p: ForestPuzzle): { flowers: number; mushrooms: number } {
-  let flowers = p.flowers;
-  let mushrooms = p.mushrooms;
-  for (const s of p.stones) {
-    if (s === 'flower') flowers += 1;
-    if (s === 'mushroom') mushrooms += 1;
-  }
-  return { flowers, mushrooms };
+export function forestDone(p: ForestPuzzle): boolean {
+  return p.windowOpen && p.signFixed && !isKnocking(p);
 }
 
 export function clampForest(p: ForestPuzzle): ForestPuzzle {
-  const stones = p.stones.map((s) => (s === 'flower' || s === 'mushroom' ? s : null)) as [Sock, Sock, Sock];
-  let flowers = Number.isFinite(p.flowers) ? Math.max(0, Math.floor(p.flowers)) : 0;
-  let mushrooms = Number.isFinite(p.mushrooms) ? Math.max(0, Math.floor(p.mushrooms)) : 0;
-  const counts = forestCounts({ ...p, stones, flowers, mushrooms, screen: !!p.screen, logMoved: !!p.logMoved });
-  if (counts.flowers !== 3 || counts.mushrooms !== 2) return freshForest();
-  return { stones, screen: !!p.screen, logMoved: !!p.logMoved, flowers, mushrooms };
-}
-
-export function forestTrial(p: ForestPuzzle): ForestTrial {
-  const cur = clampForest(p);
-  const lights: [number, number, number] = [stoneLight(cur, 0), stoneLight(cur, 1), stoneLight(cur, 2)];
-  const failAt = lights.findIndex((v) => v < 2);
-  if (failAt < 0) {
-    return {
-      ok: true,
-      lights,
-      failAt: null,
-      kind: 'win',
-      note: '三块石头都亮着，小灯跟着萤火走到了月光空地。',
-    };
-  }
-  if (cur.stones[0] === 'flower' && windy(cur) && failAt === 0) {
-    return {
-      ok: false,
-      lights,
-      failAt,
-      kind: 'wind',
-      note: '花上的萤火虫被风吹散了，第一块石头又暗下来。小灯停住了。',
-    };
-  }
-  if (cur.stones[failAt] === 'mushroom') {
-    return {
-      ok: false,
-      lights,
-      failAt,
-      kind: 'dim',
-      note: '蘑菇只有一点点光。小灯走到这里看了看，又退回去了。',
-    };
-  }
+  const wind = p.wind === 'still' ? 'still' : 'breeze';
   return {
-    ok: false,
-    lights,
-    failAt,
-    kind: 'dark',
-    note: '前面还有暗的石头，小灯不敢走进黑影里。',
+    wind,
+    windowOpen: !!p.windowOpen,
+    signFixed: !!p.signFixed,
+    fanOn: !!p.fanOn,
+    sawBranch: !!p.sawBranch,
+    sawSign: !!p.sawSign,
+    evidence: Array.isArray(p.evidence) ? p.evidence.filter((x) => typeof x === 'string') : [],
+    distinguished: !!p.distinguished,
+    recreated: !!p.recreated,
+    changedFactor: !!p.changedFactor,
+    failedOnce: !!p.failedOnce,
   };
 }
 
-export function placeOnStone(p: ForestPuzzle, index: 0 | 1 | 2, item: Sock): ForestPuzzle {
+export function toggleWindow(p: ForestPuzzle): ForestPuzzle {
   const cur = clampForest(p);
-  const stones: [Sock, Sock, Sock] = [...cur.stones];
-  const prev = stones[index];
-  if (prev === item) {
-    stones[index] = null;
-    return clampForest({
-      ...cur,
-      stones,
-      flowers: cur.flowers + (prev === 'flower' ? 1 : 0),
-      mushrooms: cur.mushrooms + (prev === 'mushroom' ? 1 : 0),
-    });
-  }
-  if (item === 'flower' && cur.flowers <= 0) return cur;
-  if (item === 'mushroom' && cur.mushrooms <= 0) return cur;
-  let flowers = cur.flowers;
-  let mushrooms = cur.mushrooms;
-  if (prev === 'flower') flowers += 1;
-  if (prev === 'mushroom') mushrooms += 1;
-  if (item === 'flower') flowers -= 1;
-  if (item === 'mushroom') mushrooms -= 1;
-  stones[index] = item;
-  return clampForest({ ...cur, stones, flowers, mushrooms });
+  const open = !cur.windowOpen;
+  let failedOnce = cur.failedOnce;
+  if (open && isKnocking({ ...cur, windowOpen: true })) failedOnce = true;
+  if (!open && isKnocking(cur)) failedOnce = true;
+  return { ...cur, windowOpen: open, failedOnce };
 }
 
-export function takeFromStone(p: ForestPuzzle, index: 0 | 1 | 2): ForestPuzzle {
+export function lookBranch(p: ForestPuzzle): { next: ForestPuzzle; note: string } {
   const cur = clampForest(p);
-  if (!cur.stones[index]) return cur;
-  return placeOnStone(cur, index, cur.stones[index]);
+  return {
+    next: { ...cur, sawBranch: true },
+    note: '树枝在风里晃，离窗还有一掌远，碰不到窗。',
+  };
+}
+
+export function lookSign(p: ForestPuzzle): { next: ForestPuzzle; note: string } {
+  const cur = clampForest(p);
+  const knocking = isKnocking(cur);
+  const note = cur.signFixed
+    ? '木牌已经固定住，不再碰窗。'
+    : knocking
+      ? '松动的木牌一下一下碰到窗框，和那声「嗒」是一起的。'
+      : '木牌是松的。现在没有风推它，所以它安静地挂着。';
+  return { next: { ...cur, sawSign: true }, note };
+}
+
+export function fastenSign(p: ForestPuzzle, fixed: boolean): ForestPuzzle {
+  const cur = clampForest(p);
+  let changedFactor = cur.changedFactor;
+  if (fixed && cur.failedOnce) changedFactor = true;
+  return { ...cur, signFixed: fixed, changedFactor };
+}
+
+export function toggleFan(p: ForestPuzzle): ForestPuzzle {
+  const cur = clampForest(p);
+  const fanOn = !cur.fanOn;
+  const next = { ...cur, fanOn };
+  const recreated = cur.recreated || (fanOn && !cur.signFixed && isKnocking(next));
+  const failedOnce = cur.failedOnce || (fanOn && isKnocking(next) && cur.signFixed === false && cur.sawSign);
+  return { ...next, recreated, failedOnce };
+}
+
+export function hearSquirrel(p: ForestPuzzle): ForestPuzzle {
+  return markForest(p, ['squirrel-heard', 'squirrel-guess']);
+}
+
+export function hearKeeper(p: ForestPuzzle): ForestPuzzle {
+  return markForest(p, ['keeper-saw-sign']);
+}
+
+function markForest(p: ForestPuzzle, ids: string[]): ForestPuzzle {
+  const cur = clampForest(p);
+  const evidence = [...cur.evidence];
+  for (const id of ids) if (!evidence.includes(id)) evidence.push(id);
+  const distinguished =
+    cur.distinguished ||
+    (evidence.includes('squirrel-guess') && (evidence.includes('keeper-saw-sign') || cur.sawSign || cur.sawBranch));
+  return { ...cur, evidence, distinguished };
+}
+
+const LEAKS: Array<{ phrase: string; fact: string }> = [
+  { phrase: '车斗是空的', fact: 'heron-empty' },
+  { phrase: '车上没有箱子', fact: 'heron-empty' },
+  { phrase: '木牌碰到', fact: 'saw-sign' },
+  { phrase: '固定木牌', fact: 'sign-cause' },
+  { phrase: '是木牌在敲', fact: 'sign-cause' },
+];
+
+export function leaksUnknownFact(text: string, known: string[]): boolean {
+  return LEAKS.some((item) => text.includes(item.phrase) && !known.includes(item.fact));
+}
+
+export function noteObservation(p: ForestPuzzle): ForestPuzzle {
+  const cur = clampForest(p);
+  const distinguished =
+    cur.distinguished ||
+    (cur.evidence.includes('squirrel-guess') && (cur.sawSign || cur.sawBranch || cur.evidence.includes('keeper-saw-sign')));
+  return { ...cur, distinguished };
 }

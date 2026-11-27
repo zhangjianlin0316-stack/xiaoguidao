@@ -67,9 +67,10 @@ export class CampScene extends Phaser.Scene {
     this.lastInteract = this.time.now;
     noteOnce();
     const praise = game.pendingPraise;
-    if (praise === 'valley') this.speak('arrive', '果子都到了。你不是一次就弄好的，对吧？那正是探险的样子。');
-    else if (praise === 'forest') this.speak('arrive', '小路亮了。小灯自己走过去的，光是你帮它留下来的。');
-    else this.speak('arrive', '营地到了。地图在石奶奶旁边，河谷和森林都可以去。');
+    const told = game.save.sharedWithParent;
+    if (praise === 'valley') this.speak('arrive', told ? '果子都到了。你们可以在营地说说刚才桥是怎么沉的。' : '果子都到了。这一件发现先留在探险册里。');
+    else if (praise === 'forest') this.speak('arrive', told ? '敲窗的不是人。木牌固定好了，窗可以开着。' : '敲窗声查清了。这一件先不讲出来也很好。');
+    else this.speak('arrive', game.save.forest.status === 'locked' ? '营地到了。先从河谷的桥头开始。' : '营地到了。河谷和森林的委托都在。');
     game.pendingPraise = null;
     this.cameras.main.fadeIn(380, 40, 28, 20);
     const idle = this.time.addEvent({ delay: 2800, loop: true, callback: () => this.idle() });
@@ -137,7 +138,7 @@ export class CampScene extends Phaser.Scene {
     ui.setTray(
       [
         { id: 'valley', label: valleyDone ? '果车过桥 ★' : '果车过桥', icon: 'basket' },
-        { id: 'forest', label: forestDone ? '萤火引路 ★' : '萤火引路', icon: 'flower' },
+        { id: 'forest', label: game.save.forest.status === 'locked' ? '敲窗声（还没开）' : forestDone ? '敲窗声 ★' : '夜里的敲窗声', icon: 'fan' },
       ],
       '点下面出发，也可以点地图和石奶奶',
       null,
@@ -173,16 +174,26 @@ export class CampScene extends Phaser.Scene {
   }
 
   private openQuest(which: 'valley' | 'forest'): void {
-    const title = which === 'valley' ? '果车过桥' : '萤火引路';
+    if (which === 'forest' && game.save.forest.status === 'locked') {
+      ui.card({
+        kicker: '还没开门',
+        title: '夜里的敲窗声',
+        body: '先完成河谷的果车过桥，林间驿站才会开。点这里也能听见这句话。',
+        buttons: [{ label: '知道了', primary: true, onClick: () => ui.closeCard() }],
+      });
+      audio.sfx('talk');
+      return;
+    }
+    const title = which === 'valley' ? '果车过桥' : '夜里的敲窗声';
     const story =
       which === 'valley'
-        ? '河谷的果车过不了那座旧木桥。有的木板裂了，有的地方空了，车上还压着三筐果子。不用一次就做对。试试看，看看会发生什么，再改一改。'
-        : '林子里的小路暗了。小灯要去月光空地，可是风会把萤火虫吹散。你去看看，光要怎样才站得住。';
+        ? '三箱果子要过河。河狸说今早有车过去了。桥板会沉。渡口也有一条船。你可以卸货、问人，或者先去看船。'
+        : '林间驿站要开窗透气。窗外有嗒、嗒。松鼠觉得有人敲窗。这是傍晚，声音可以关小，静音时也能看见振动。';
     const extra =
       game.save.host === 'parent'
         ? which === 'valley'
-          ? '可以陪孩子看三件事：缺口、裂开的木板、果子能不能分几次送。先听他们说。'
-          : '可以陪孩子看：风从哪边来，什么会发光，光够不够连成一条路。'
+          ? '可以陪孩子比较箱数，也可以一起听河狸和鹭鸶各看见了什么。先听孩子说。'
+          : '这一章不要提醒「可以问谁」。看孩子会不会自己区分看见和猜测，或者换一个因素再试。'
         : '';
     const status = game.save[which].status;
     const label = status === 'complete' ? '再走一次' : status === 'active' ? '继续' : '出发';
@@ -208,7 +219,7 @@ export class CampScene extends Phaser.Scene {
     persist();
     pushEvent('accept-quest', which);
     const title = which === 'valley' ? '河谷' : '森林';
-    const sub = which === 'valley' ? '果车过桥' : '萤火引路';
+    const sub = which === 'valley' ? '果车过桥' : '夜里的敲窗声';
     travel(this, which, title, sub);
   }
 
@@ -229,7 +240,7 @@ export class CampScene extends Phaser.Scene {
     if (ui.isBlocked()) return;
     if (this.time.now - this.lastInteract < 9000) return;
     const both = game.save.valley.status === 'complete' && game.save.forest.status === 'complete';
-    this.speak('idle', '', both ? { id: 'camp-rest', text: '两处都走完了。可以在火边坐一会儿，也可以再走一次。' } : { id: 'camp-go', text: '地图上有河谷，也有森林。你想先看哪一边？' });
+    this.speak('idle', '', both ? { id: 'camp-rest', text: '两处都走完了。可以在火边坐一会儿，也可以再走一次。' } : { id: 'camp-go', text: game.save.forest.status === 'locked' ? '桥头的委托还开着。' : '河谷和森林的委托都在营地。' });
   }
 
   private speak(reason: TalkReason, situation = '', offer?: { id: string; text: string }): void {
@@ -246,6 +257,9 @@ export class CampScene extends Phaser.Scene {
       recentEvents: game.events,
       saidIds: game.save.said,
       offerHint: offer,
+      quiet: game.save.settings.weiQuiet,
+      knownFacts: [],
+      online: game.save.settings.onlineCompanion,
     });
     if (!line) return;
     if (line.id.startsWith('h-') || line.id.startsWith('camp-')) remember(line.id);

@@ -1,5 +1,5 @@
 export type Ambient = 'title' | 'camp' | 'valley' | 'forest';
-export type SfxName = 'click' | 'place' | 'splash' | 'bend' | 'success' | 'talk' | 'walk' | 'spark';
+export type SfxName = 'click' | 'place' | 'splash' | 'bend' | 'success' | 'talk' | 'walk' | 'spark' | 'knock';
 
 const SCALES: Record<Ambient, number[]> = {
   title: [261.63, 293.66, 329.63, 392, 440],
@@ -78,6 +78,9 @@ class AudioBus {
       this.tone(1200 + Math.random() * 400, t, 0.08, 'sine', 0.03);
     } else if (name === 'walk') {
       this.noise(t, 0.04, 300, 0.02, 'lowpass');
+    } else if (name === 'knock') {
+      this.tone(180, t, 0.05, 'triangle', 0.05);
+      this.noise(t, 0.04, 400, 0.03, 'bandpass');
     }
   }
 

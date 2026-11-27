@@ -838,6 +838,153 @@ export function ensureTextures(scene: Phaser.Scene): void {
       ctx.fill();
     }),
   );
+  put(
+    'crate',
+    canvas(120, 100, (ctx) => {
+      wood(ctx, 8, 20, 104, 70, '#c4844a', 8);
+      ctx.fillStyle = '#e25b45';
+      ctx.beginPath();
+      ctx.arc(40, 48, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f0c84a';
+      ctx.beginPath();
+      ctx.arc(70, 44, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }),
+    true,
+  );
+  put(
+    'beaver',
+    canvas(220, 200, (ctx) => {
+      ctx.fillStyle = '#8a5a32';
+      ctx.beginPath();
+      ctx.ellipse(40, 150, 36, 18, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#a86b3c';
+      ctx.beginPath();
+      ctx.ellipse(120, 120, 70, 48, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f3d7a8';
+      ctx.beginPath();
+      ctx.ellipse(150, 128, 28, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+      eye(ctx, 168, 118, 8, false);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(156, 138, 8, 10);
+      ctx.fillRect(168, 138, 8, 10);
+    }),
+  );
+  put(
+    'heron',
+    canvas(160, 240, (ctx) => {
+      ctx.strokeStyle = '#3d6f8a';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(70, 200);
+      ctx.lineTo(70, 120);
+      ctx.stroke();
+      ctx.fillStyle = '#7eb0c8';
+      ctx.beginPath();
+      ctx.ellipse(78, 100, 28, 36, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f4e2b0';
+      ctx.beginPath();
+      ctx.ellipse(100, 78, 16, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#e0a050';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(112, 80);
+      ctx.lineTo(148, 86);
+      ctx.stroke();
+      eye(ctx, 104, 74, 5, false);
+    }),
+  );
+  put(
+    'squirrel',
+    canvas(180, 180, (ctx) => {
+      ctx.fillStyle = '#d07a45';
+      ctx.beginPath();
+      ctx.ellipse(70, 110, 36, 28, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(118, 70, 40, 50, 0.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f3d2b0';
+      ctx.beginPath();
+      ctx.arc(78, 78, 22, 0, Math.PI * 2);
+      ctx.fill();
+      eye(ctx, 86, 74, 6, false);
+      ctx.fillStyle = '#f3d2b0';
+      ctx.beginPath();
+      ctx.ellipse(70, 92, 8, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }),
+  );
+  put(
+    'fan',
+    canvas(140, 140, (ctx) => {
+      ctx.fillStyle = '#6e8f9a';
+      ctx.beginPath();
+      ctx.arc(70, 70, 48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#f7f1e4';
+      ctx.lineWidth = 6;
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(70, 70);
+        ctx.lineTo(70 + Math.cos((i * Math.PI) / 2) * 36, 70 + Math.sin((i * Math.PI) / 2) * 36);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#e7c48a';
+      ctx.fillRect(64, 110, 12, 24);
+    }),
+    true,
+  );
+  put(
+    'boat',
+    canvas(280, 140, (ctx) => {
+      ctx.fillStyle = '#6e4324';
+      ctx.beginPath();
+      ctx.moveTo(20, 70);
+      ctx.quadraticCurveTo(140, 150, 260, 70);
+      ctx.lineTo(230, 62);
+      ctx.quadraticCurveTo(140, 118, 50, 62);
+      ctx.fill();
+      ctx.fillStyle = '#c4844a';
+      ctx.fillRect(70, 48, 140, 22);
+      ctx.fillStyle = '#f4efe4';
+      ctx.fillRect(118, 22, 16, 40);
+      ctx.fillStyle = '#e25d4a';
+      ctx.beginPath();
+      ctx.moveTo(134, 18);
+      ctx.lineTo(170, 48);
+      ctx.lineTo(134, 48);
+      ctx.fill();
+    }),
+  );
+  put(
+    'window-frame',
+    canvas(260, 200, (ctx) => {
+      ctx.fillStyle = '#6e4324';
+      roundRect(ctx, 8, 8, 244, 184, 12);
+      ctx.fill();
+      const g = ctx.createLinearGradient(20, 20, 20, 170);
+      g.addColorStop(0, '#fff6d8');
+      g.addColorStop(1, '#f0c27a');
+      ctx.fillStyle = g;
+      roundRect(ctx, 24, 22, 212, 156, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#8a5a32';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(130, 22);
+      ctx.lineTo(130, 178);
+      ctx.moveTo(24, 100);
+      ctx.lineTo(236, 100);
+      ctx.stroke();
+    }),
+  );
   put('board-valley', paintValleyBoard());
   put('water-valley', paintValleyWater());
   put('board-forest', paintForestBoard());
@@ -1013,9 +1160,9 @@ function paintValleyWater(): HTMLCanvasElement {
 function paintForestBoard(): HTMLCanvasElement {
   return canvas(SW, SH, (ctx) => {
     const sky = ctx.createLinearGradient(0, 0, 0, SH);
-    sky.addColorStop(0, '#1a2344');
-    sky.addColorStop(0.45, '#2d4d66');
-    sky.addColorStop(1, '#1c3330');
+    sky.addColorStop(0, '#f0b27a');
+    sky.addColorStop(0.42, '#f6d7a8');
+    sky.addColorStop(1, '#6e8f72');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, SW, SH);
     const moon = ctx.createRadialGradient(280, 120, 10, 280, 120, 220);
@@ -1028,12 +1175,12 @@ function paintForestBoard(): HTMLCanvasElement {
     ctx.beginPath();
     ctx.arc(280, 120, 36, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.fillStyle = 'rgba(255,244,220,0.55)';
     const rand = mulberry32(21);
-    for (let i = 0; i < 40; i++) {
-      ctx.globalAlpha = 0.3 + rand() * 0.7;
+    for (let i = 0; i < 12; i++) {
+      ctx.globalAlpha = 0.25 + rand() * 0.4;
       ctx.beginPath();
-      ctx.arc(rand() * SW, rand() * 360, rand() * 1.6, 0, Math.PI * 2);
+      ctx.arc(rand() * SW, 40 + rand() * 180, rand() * 1.4, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -1119,8 +1266,7 @@ export function paintBackdrop(kind: BackdropKind, w: number, h: number): HTMLCan
   const ctx = c.getContext('2d');
   if (!ctx) return c;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (kind === 'forest') drawNightSky(ctx, w, h);
-  else if (kind === 'valley') drawDaySky(ctx, w, h, false);
+  if (kind === 'valley') drawDaySky(ctx, w, h, false);
   else drawDaySky(ctx, w, h, true);
   if (kind === 'title') drawIsland(ctx, w * 0.5, h * 0.62, Math.min(w, h) * 0.34);
   if (kind === 'camp') drawCampGround(ctx, w, h);
@@ -1162,27 +1308,6 @@ function drawDaySky(ctx: CanvasRenderingContext2D, w: number, h: number, sunset:
     [w * 0.55, h * 0.72],
     [w * 0.8, h * 0.58],
     [w, h * 0.68],
-  ]);
-}
-
-function drawNightSky(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, '#141b33');
-  g.addColorStop(0.5, '#243e58');
-  g.addColorStop(1, '#142824');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  const moon = ctx.createRadialGradient(w * 0.2, h * 0.16, 8, w * 0.2, h * 0.16, h * 0.4);
-  moon.addColorStop(0, 'rgba(255,246,220,0.9)');
-  moon.addColorStop(0.2, 'rgba(200,220,210,0.25)');
-  moon.addColorStop(1, 'rgba(200,220,210,0)');
-  ctx.fillStyle = moon;
-  ctx.fillRect(0, 0, w, h);
-  hill(ctx, w, h, '#102824', [
-    [0, h * 0.55],
-    [w * 0.3, h * 0.42],
-    [w * 0.6, h * 0.52],
-    [w, h * 0.4],
   ]);
 }
 
